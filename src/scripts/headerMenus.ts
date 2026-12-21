@@ -1,4 +1,28 @@
+import {
+  FEED_VIEW_STATE_CHANGE_EVENT,
+  buildPatchNavigationHref,
+  buildPatchNavigationHrefFromSearch,
+  type FeedFilterState,
+} from "@/lib/feedViewSync";
 import { isThemeMode, setThemeMode } from "./theme";
+
+function syncVersionMenuLinks(state?: FeedFilterState): void {
+  const menu = document.getElementById("version-menu");
+  if (!menu) return;
+  const links = menu.querySelectorAll<HTMLAnchorElement>(
+    "a[data-patch-base-href]",
+  );
+  links.forEach((link) => {
+    const baseHref = link.getAttribute("data-patch-base-href");
+    if (!baseHref) return;
+    const nextHref = state
+      ? buildPatchNavigationHref(baseHref, state)
+      : buildPatchNavigationHrefFromSearch(baseHref, window.location.search);
+    if (link.getAttribute("href") !== nextHref) {
+      link.setAttribute("href", nextHref);
+    }
+  });
+}
 
 function closeThemeDrawer(): void {
   const drawer = document.getElementById("theme-drawer");
@@ -33,7 +57,10 @@ function toggleVersionMenu(): void {
   const btn = document.getElementById("version-toggle-btn");
   if (!menu || !btn) return;
   const willOpen = menu.classList.contains("hidden");
-  if (willOpen) closeThemeDrawer();
+  if (willOpen) {
+    closeThemeDrawer();
+    syncVersionMenuLinks();
+  }
   menu.classList.toggle("hidden", !willOpen);
   btn.setAttribute("aria-expanded", willOpen ? "true" : "false");
 }
@@ -50,6 +77,12 @@ function toggleThemeDrawer(): void {
 }
 
 export function initHeaderMenus(): void {
+  syncVersionMenuLinks();
+  window.addEventListener(FEED_VIEW_STATE_CHANGE_EVENT, (event) => {
+    const detail = (event as CustomEvent<FeedFilterState>).detail;
+    syncVersionMenuLinks(detail);
+  });
+
   document
     .getElementById("version-toggle-btn")
     ?.addEventListener("click", toggleVersionMenu);

@@ -11,7 +11,13 @@ import {
   resolvePatchUpdatedAt,
 } from "@/algorithms/revisions";
 import type { PatchLifecycleInfo } from "@/lib/patchCycle";
-import { CATEGORY_FILTER_ORDER } from "@/lib/labels";
+import {
+  buildPatchNavigationHref,
+  getSavedDefaultCategory,
+  resolveInitialFeedState,
+  saveDefaultCategory,
+  syncFeedUrl,
+} from "@/lib/feedViewSync";
 import {
   BEFORE_UPDATE_RELOAD_EVENT,
   consumeFeedViewState,
@@ -51,6 +57,7 @@ export function AxiosPatchFeed({
   const [hoveredItemId, setHoveredItemId] = useState<string | null>(null);
   const [expandedItemId, setExpandedItemId] = useState<string | null>(null);
   const [overviewOpen, setOverviewOpen] = useState(false);
+  const [hydratedPatchId, setHydratedPatchId] = useState<string | null>(null);
   const isDesktop = useMediaQuery(LG_MEDIA_QUERY);
 
   const detailScrollRef = useRef<HTMLDivElement>(null);
@@ -258,6 +265,7 @@ export function AxiosPatchFeed({
   const handleCategoryChange = useCallback(
     (next: CategoryFilter) => {
       setCategory(next);
+      saveDefaultCategory(next);
       setHoveredItemId(null);
 
       // Idle (nothing selected) or mobile: category change only, as before.
@@ -393,58 +401,44 @@ export function AxiosPatchFeed({
     };
   }, []);
 
-  // 강제 업데이트 리로드 직후 저장된 카드·필터·스크롤 상태 1회 복원 (SSR 하이드레이션 안전)
+  // 마운트 후 초기 상태 복원 (우선순위: 강제 리로드 스냅샷 > URL 쿼리 > localStorage 기본값 > 전체)
   useEffect(() => {
-    const saved = consumeFeedViewState(patch.id);
-    if (!saved) return;
+    const resolved = resolveInitialFeedState({
+      savedSnapshot: consumeFeedViewState(patch.id),
+      search: window.location.search,
+      storedDefaultCategory: getSavedDefaultCategory(),
+      categoryCounts,
+      hasItem: (itemId) => itemMap.has(itemId),
+      itemSurvivesFilter: (itemId, cat, q) =>
+        searchItems(filterByCategory(cat, sortedAll), q, searchIndex).some(
+          (item) => item.id === itemId,
+        ),
+    });
 
-    const validCategoryIds = new Set<string>([
-      "all",
-      "revised",
-      ...CATEGORY_FILTER_ORDER.map((c) => c.id),
-    ]);
-    const candidateCategory: CategoryFilter = validCategoryIds.has(saved.category)
-      ? (saved.category as CategoryFilter)
-      : "all";
-    const validCategory: CategoryFilter =
-      candidateCategory === "all" || (categoryCounts[candidateCategory] ?? 0) > 0
-        ? candidateCategory
-        : "all";
-    const restoredQuery = saved.query;
-
-    if (
-      saved.overviewOpen &&
-      validCategory === "all" &&
-      tokenizeSearchQuery(restoredQuery).length === 0
-    ) {
-      pendingDetailScrollTopRef.current = saved.detailScrollTop;
-      setOverviewOpen(true);
-      return;
+    setCategory(resolved.category);
+    setQuery(resolved.query);
+    setOverviewOpen(resolved.overviewOpen);
+    setExpandedItemId(resolved.expandedItemId);
+    if (resolved.detailScrollTop > 0) {
+      pendingDetailScrollTopRef.current = resolved.detailScrollTop;
     }
-
-    if (saved.expandedItemId && itemMap.has(saved.expandedItemId)) {
-      const surviving = searchItems(
-        filterByCategory(validCategory, sortedAll),
-        restoredQuery,
-        searchIndex,
-      );
-      if (surviving.some((item) => item.id === saved.expandedItemId)) {
-        if (validCategory !== "all") setCategory(validCategory);
-        if (restoredQuery) setQuery(restoredQuery);
-      }
-      pendingDetailScrollTopRef.current = saved.detailScrollTop;
-      setExpandedItemId(saved.expandedItemId);
-      return;
-    }
-
-    if (validCategory !== "all") setCategory(validCategory);
-    if (restoredQuery) setQuery(restoredQuery);
-    if (saved.scrollY > 0) {
+    if (resolved.scrollY > 0) {
       window.requestAnimationFrame(() => {
-        window.scrollTo({ top: saved.scrollY, behavior: "instant" });
+        window.scrollTo({ top: resolved.scrollY, behavior: "instant" });
       });
     }
+    setHydratedPatchId(patch.id);
   }, [patch.id, itemMap, filterByCategory, sortedAll, searchIndex, categoryCounts]);
+
+  // 초기 복원 완료 후 활성 필터·검색어·선택 항목을 URL 쿼리와 헤더 패치 링크에 동기화
+  useEffect(() => {
+    if (hydratedPatchId !== patch.id) return;
+    syncFeedUrl({
+      category,
+      query,
+      expandedItemId,
+    });
+  }, [hydratedPatchId, patch.id, category, query, expandedItemId]);
 
   const { metrics: railMetrics, sync: syncRailMetrics } = useScrollIndicator(
     railScrollRef,
@@ -818,6 +812,14 @@ export function AxiosPatchFeed({
               fallbackYear={fallbackYear}
               lifecycle={lifecycle}
               activeTestPatch={activeTestPatch}
+              activeTestPatchHref={
+                activeTestPatch
+                  ? buildPatchNavigationHref(`/patches/${activeTestPatch.id}`, {
+                      category,
+                      query,
+                    })
+                  : undefined
+              }
               isFocused={overviewOpen || activeItemId === "__overview__"}
               onHoverChange={(hovered) => {
                 setHoveredItemId(hovered ? "__overview__" : null);
