@@ -146,6 +146,76 @@ describe("Cloudflare Worker (/version.json, asset caching, security headers)", (
       CONTENT_SECURITY_POLICY,
     );
   });
+
+  it("defines Cache-Control rules in public/_headers matching worker policy while preserving security headers", async () => {
+    const headersFile = await readFile(
+      path.resolve(process.cwd(), "public/_headers"),
+      "utf-8",
+    );
+
+    const sections = new Map<string, Map<string, string>>();
+    let currentPath: string | null = null;
+
+    for (const rawLine of headersFile.split(/\r?\n/)) {
+      const trimmed = rawLine.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+
+      if (!/^\s/.test(rawLine)) {
+        currentPath = trimmed;
+        if (!sections.has(currentPath)) {
+          sections.set(currentPath, new Map());
+        }
+        continue;
+      }
+
+      if (!currentPath) {
+        throw new Error(`Header line without path rule: ${rawLine}`);
+      }
+      const colonIdx = trimmed.indexOf(":");
+      expect(colonIdx).toBeGreaterThan(0);
+      const name = trimmed.slice(0, colonIdx).trim();
+      const value = trimmed.slice(colonIdx + 1).trim();
+      sections.get(currentPath)!.set(name, value);
+    }
+
+    const globalHeaders = sections.get("/*");
+    expect(globalHeaders).toBeDefined();
+    expect(globalHeaders?.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(globalHeaders?.get("Referrer-Policy")).toBe(
+      "strict-origin-when-cross-origin",
+    );
+    expect(globalHeaders?.get("X-Frame-Options")).toBe("SAMEORIGIN");
+    expect(globalHeaders?.get("Permissions-Policy")).toBe(
+      "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    );
+    expect(globalHeaders?.get("Strict-Transport-Security")).toBe(
+      "max-age=15552000; includeSubDomains",
+    );
+    expect(globalHeaders?.get("Content-Security-Policy")).toBe(
+      CONTENT_SECURITY_POLICY,
+    );
+    expect(globalHeaders?.has("Cache-Control")).toBe(false);
+
+    expect(sections.get("/_astro/*")?.get("Cache-Control")).toBe(
+      "public, max-age=31536000, immutable",
+    );
+
+    const noStoreRoutes = [
+      "/version.json",
+      "/",
+      "/index.html",
+      "/404.html",
+      "/404",
+      "/privacy/*",
+      "/terms/*",
+      "/patches/*",
+    ];
+    for (const route of noStoreRoutes) {
+      expect(sections.get(route)?.get("Cache-Control")).toBe(
+        "no-store, no-cache, must-revalidate",
+      );
+    }
+  });
 });
 
 describe("build-time CSP hash synchronization helpers", () => {
