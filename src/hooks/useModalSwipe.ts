@@ -71,6 +71,19 @@ export function computeDampedDragX(
   return Math.max(-56, Math.min(56, dx * 0.22));
 }
 
+export function isInteractiveSwipeTarget(
+  target: EventTarget | null,
+  selector = "button, input, textarea, select",
+): boolean {
+  if (
+    !target ||
+    typeof (target as { closest?: unknown }).closest !== "function"
+  ) {
+    return false;
+  }
+  return Boolean((target as Element).closest(selector));
+}
+
 interface UseModalDeckSwipeOptions {
   enabled: boolean;
   hasPrev: boolean;
@@ -146,6 +159,11 @@ export function attachModalDeckSwipe({
   };
 
   const onTouchStart = (e: TouchEvent) => {
+    if (isInteractiveSwipeTarget(e.target)) {
+      state.active = false;
+      suppressClickUntil = 0;
+      return;
+    }
     if (isAnimatingRef.current || e.touches.length !== 1) {
       state.active = false;
       state.slidingDir = null;
@@ -312,8 +330,15 @@ export function attachModalDeckSwipe({
       finishMouseDrag();
     }
     if (isAnimatingRef.current || e.button !== 0 || e.detail > 1) return;
-    const target = e.target as HTMLElement | null;
-    if (target?.closest("button, a, input, textarea, select")) return;
+    if (
+      isInteractiveSwipeTarget(
+        e.target,
+        "button, a, input, textarea, select",
+      )
+    ) {
+      suppressClickUntil = 0;
+      return;
+    }
     mouseState.active = true;
     mouseState.startX = e.clientX;
     mouseState.startY = e.clientY;
