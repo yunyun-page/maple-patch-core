@@ -90,7 +90,6 @@
       "persona_impacts": [
         {
           "group": "high_spec",
-          "job": "공통",
           "impact": "buff",
           "reason": "신규 심볼 및 어센틱 스펙트럼을 통한 추가 스펙업 수단 개방"
         }
@@ -118,7 +117,6 @@
       "persona_impacts": [
         {
           "group": "high_spec",
-          "job": "공통",
           "impact": "buff",
           "reason": "솔 에르다와 조각을 소모하여 메인 스탯 및 공격력을 대폭 확장 가능"
         }
@@ -149,13 +147,11 @@
       "persona_impacts": [
         {
           "group": "low_spec",
-          "job": "공통",
           "impact": "buff",
           "reason": "1+4 고속 성장과 보스 장비 풀세트 지원으로 260레벨 도달 시간 대폭 단축"
         },
         {
           "group": "mid_spec",
-          "job": "공통",
           "impact": "buff",
           "reason": "BEYOND MAX를 통해 진입 장벽이 높던 285레벨 본캐급 육성 부담 완화"
         }
@@ -186,7 +182,6 @@
       "persona_impacts": [
         {
           "group": "all",
-          "job": "공통",
           "impact": "buff",
           "reason": "독립된 버프 환경과 전용 상점을 활용해 빠른 유니온 및 부캐릭 육성 가능"
         }
@@ -217,7 +212,6 @@
       "persona_impacts": [
         {
           "group": "all",
-          "job": "공통",
           "impact": "buff",
           "reason": "교환 불가능했던 종결 보조무기 거래가 가능해져 장비 매몰 위험성 대폭 감소"
         }
@@ -248,7 +242,6 @@
       "persona_impacts": [
         {
           "group": "all",
-          "job": "공통",
           "impact": "buff",
           "reason": "포인트 만료 걱정 없이 영구적으로 아티팩트 스펙을 유지하며 직업별 최적화 가능"
         }
@@ -276,7 +269,6 @@
       "persona_impacts": [
         {
           "group": "all",
-          "job": "공통",
           "impact": "buff",
           "reason": "보스 입장 전 노블레스 스킬 쿨타임 대기 및 수동 시전 번거로움 완전 해소"
         }
@@ -304,7 +296,6 @@
       "persona_impacts": [
         {
           "group": "all",
-          "job": "공통",
           "impact": "buff",
           "reason": "키세팅 세팅 간소화 및 주요 쿨타임 가시성 확보로 전투 피로도 대폭 개선"
         }
@@ -333,7 +324,6 @@
       "persona_impacts": [
         {
           "group": "all",
-          "job": "공통",
           "impact": "buff",
           "reason": "사냥 주력기 퍼뎀 대폭 보강으로 고레벨 필드 사냥 원킬 컷 진입 장벽 완화"
         }
@@ -402,7 +392,6 @@
       "persona_impacts": [
         {
           "group": "mid_spec",
-          "job": "공통",
           "impact": "buff",
           "reason": "해방 기간을 대폭 단축하고 파티 플레이를 통해 난이도 높은 해방 퀘스트 돌파 가능"
         }
@@ -441,7 +430,6 @@
       "persona_impacts": [
         {
           "group": "single_world",
-          "job": "공통",
           "impact": "buff",
           "reason": "챌린저스 월드 초반 성장 속도와 최종 티어 달성 난이도를 대폭 완화"
         }
@@ -481,7 +469,6 @@
       "persona_impacts": [
         {
           "group": "cosmetic",
-          "job": "공통",
           "impact": "neutral",
           "reason": "블루 아카이브 2차 콜라보 전용 코디 및 헤어/성형 획득 기회 제공"
         }
@@ -527,7 +514,6 @@
       "persona_impacts": [
         {
           "group": "cosmetic",
-          "job": "공통",
           "impact": "neutral",
           "reason": "액션 헤어와 전용 보이스 안드로이드 등 희귀 치장 아이템 획득 가능"
         }
@@ -572,7 +558,6 @@
       "persona_impacts": [
         {
           "group": "high_spec",
-          "job": "공통",
           "impact": "buff",
           "reason": "고스펙 캐릭터의 사냥 화력을 경험치 획득량 2.5배로 전환하여 레벨업 가속화"
         }
@@ -602,7 +587,6 @@
       "persona_impacts": [
         {
           "group": "all",
-          "job": "공통",
           "impact": "buff",
           "reason": "출석 및 사냥 미션만으로 상위 큐브와 전용 기간제 전투 버프 풀스펙 획득 가능"
         }
@@ -661,7 +645,6 @@
       "persona_impacts": [
         {
           "group": "all",
-          "job": "공통",
           "impact": "mixed",
           "reason": "타 월드 매물 구매로 물품 수급은 원활해졌으나 메포 수수료 부담 발생"
         }
@@ -691,7 +674,6 @@
       "persona_impacts": [
         {
           "group": "all",
-          "job": "공통",
           "impact": "buff",
           "reason": "무과금 유저도 15시간 달성만으로 30일간 자석펫을 체험하고 조각 400개 수급 가능"
         }
@@ -722,7 +704,6 @@
       "persona_impacts": [
         {
           "group": "cosmetic",
-          "job": "공통",
           "impact": "buff",
           "reason": "자석펫 고유 외형에 구애받지 않고 원하는 일반/이벤트 펫 외형으로 커스텀 가능"
         }
@@ -758,7 +739,6 @@
       "persona_impacts": [
         {
           "group": "cosmetic",
-          "job": "공통",
           "impact": "neutral",
           "reason": "본캐 교체 유저가 기존 캐릭터의 닉네임과 비싼 마네킹 외형을 유실 없이 계승 가능"
         }
@@ -797,7 +777,6 @@
       "persona_impacts": [
         {
           "group": "all",
-          "job": "공통",
           "impact": "buff",
           "reason": "매일 사냥 티켓을 모아 저금통 경험치 수급 및 고가치 재화 무료 응모 가능"
         }
@@ -827,7 +806,6 @@
       "persona_impacts": [
         {
           "group": "low_spec",
-          "job": "공통",
           "impact": "buff",
           "reason": "지루했던 5차 전직 퀘스트가 대화형으로 압축되어 육성 스트레스 대폭 감소"
         }
@@ -856,7 +834,6 @@
       "persona_impacts": [
         {
           "group": "all",
-          "job": "공통",
           "impact": "neutral",
           "reason": "스토리 감상 인터페이스 개선 및 그래픽/사운드 안정화 적용"
         }

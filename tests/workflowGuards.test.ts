@@ -42,6 +42,10 @@ describe("workflow SHA guards", () => {
     // 순서 역전을 막는 장치 자체는 cancel-in-progress: false를 유지합니다.
     expect(deploy).toContain("group: deploy-production");
     expect(deploy).toContain("cancel-in-progress: false");
+    const installMatch = deploy.match(/- name: Install dependencies\r?\n([\s\S]*?)run: npm ci/);
+    expect(installMatch?.[1]).toContain(
+      "if: ${{ steps.check-stale-ref.outputs.outdated != 'true' }}",
+    );
   });
 
   it("live and test workflows are independent callers of the shared reusable sync workflow", () => {

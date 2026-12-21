@@ -80,6 +80,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
+        if: ${{ steps.check-stale-ref.outputs.outdated != 'true' }}
         run: npm ci
 
       - name: Audit dependencies (high severity gate)

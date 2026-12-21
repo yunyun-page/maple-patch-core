@@ -497,4 +497,50 @@ describe("validateAndNormalizePatch", () => {
     expect(patch.items.find((i) => i.id === "single-job-local")!.baseScore).toBe(78);
     expect(patch.items.find((i) => i.id === "minor-bugs")!.baseScore).toBe(10);
   });
+
+  it("strips redundant job field from non-job_specific persona_impacts while preserving job_specific", () => {
+    const { patch } = validateAndNormalizePatch({
+      ...basePatch,
+      items: [
+        {
+          id: "persona-job-cleanup",
+          baseScore: 70,
+          categories: ["qol"] as const,
+          title: "대상별 영향 job 필드 정리",
+          summary: "비직업 그룹의 불필요한 job 값을 제거합니다.",
+          details: [],
+          persona_impacts: [
+            {
+              group: "high_spec" as const,
+              job: "공통",
+              impact: "buff" as const,
+              reason: "고스펙 전반 개선",
+            },
+            {
+              group: "job_specific" as const,
+              job: "  메카닉  ",
+              impact: "buff" as const,
+              reason: "리마스터 상향",
+            },
+          ],
+          warnings: [],
+          diff_from_prev: null,
+        },
+      ],
+    });
+
+    const impacts = patch.items[0].persona_impacts;
+    expect(impacts[0]).toEqual({
+      group: "high_spec",
+      impact: "buff",
+      reason: "고스펙 전반 개선",
+    });
+    expect("job" in impacts[0]).toBe(false);
+    expect(impacts[1]).toEqual({
+      group: "job_specific",
+      job: "메카닉",
+      impact: "buff",
+      reason: "리마스터 상향",
+    });
+  });
 });
