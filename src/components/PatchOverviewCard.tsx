@@ -40,28 +40,28 @@ export function PatchOverviewCard({
       onPointerLeave={(e) => {
         if (e.pointerType === "mouse") onHoverChange(false);
       }}
-      className="axios-article group relative rounded-2xl p-5 sm:p-6 cursor-pointer text-left"
+      className="axios-article group relative overflow-hidden rounded-2xl cursor-pointer text-left"
     >
-      <div className="pb-3 border-b ui-divider flex flex-wrap items-center justify-between gap-2">
+      <div className="halftone-strip bg-[var(--bg-inset-soft)] px-5 sm:px-6 py-3.5 border-b ui-divider flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-[var(--pill-bg)] text-xs font-semibold tracking-[-0.01em] text-[var(--pill-ink)]">
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-[var(--accent-sun)] text-xs font-bold tracking-[-0.01em] text-[var(--accent-sun-ink)]">
             패치 전체 요약
           </span>
           {lifecycle && (
             <span className="inline-flex items-center gap-1.5 text-xs tabular-nums">
-              <span className={`font-semibold ${statusToneClass}`}>
+              <span className={`font-bold ${statusToneClass}`}>
                 {lifecycle.badgeLabel}
               </span>
               <span className="ui-ink-muted" aria-hidden="true">
                 ·
               </span>
-              <span className="ui-ink-muted">{lifecycle.periodLabel}</span>
+              <span className="ui-ink-sub font-medium">{lifecycle.periodLabel}</span>
             </span>
           )}
           {activeTestPatch && patch.server === "live" && (
             <a
               href={`/patches/${activeTestPatch.id}`}
-              className="relative z-10 inline-flex items-center px-2 py-0.5 rounded-md bg-[var(--pill-bg)] hover:bg-[var(--pill-hover)] text-xs font-semibold text-[var(--tone-positive)] transition-colors before:absolute before:inset-x-0 before:-inset-y-3 before:content-['']"
+              className="relative z-10 inline-flex items-center px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--line)] hover:border-[var(--accent-vivid)] text-xs font-semibold text-[var(--tone-positive)] transition-colors before:absolute before:inset-x-0 before:-inset-y-3 before:content-['']"
             >
               v{activeTestPatch.version} 테섭 주간 보기 →
             </a>
@@ -71,28 +71,31 @@ export function PatchOverviewCard({
           type="button"
           onClick={onOpen}
           aria-label="패치 전체 요약 자세히 보기"
-          className="overview-card-open inline-flex shrink-0 items-center text-xs font-medium ui-ink-muted transition-colors group-hover:text-[var(--accent)]"
+          className="overview-card-open inline-flex shrink-0 items-center gap-1 text-xs font-bold text-[var(--accent)] transition-opacity group-hover:opacity-80"
         >
-          자세히 보기
+          <span>자세히 보기</span>
+          <span aria-hidden="true">→</span>
         </button>
       </div>
 
-      <ol className="divide-y divide-[var(--line-inner)] text-[0.9375rem] leading-[1.65] ui-ink">
-        {patch.tldr.map((line, idx) => (
-          <li
-            key={idx}
-            className="grid grid-cols-[1.5rem_1fr] items-baseline gap-x-2.5 py-3 first:pt-3.5 last:pb-0.5"
-          >
-            <span className="text-xs font-bold tabular-nums text-[var(--accent)]">
-              0{idx + 1}
-            </span>
-            <span className="min-w-0 ko-wrap">{line}</span>
-          </li>
-        ))}
-      </ol>
+      <div className="px-5 sm:px-6 py-2">
+        <ol className="divide-y divide-[var(--line-inner)] text-[0.9375rem] leading-[1.65] ui-ink">
+          {patch.tldr.map((line, idx) => (
+            <li
+              key={idx}
+              className="grid grid-cols-[1.75rem_1fr] items-baseline gap-x-2.5 py-3"
+            >
+              <span className="text-[0.8125rem] font-extrabold tabular-nums text-[var(--accent)]">
+                0{idx + 1}
+              </span>
+              <span className="min-w-0 ko-wrap">{line}</span>
+            </li>
+          ))}
+        </ol>
+      </div>
 
       {diffs.length > 0 && (
-        <div className="mt-3.5 border-t ui-divider pt-3.5 space-y-2 text-[0.8125rem] leading-[1.6]">
+        <div className="mx-5 sm:mx-6 mb-5 mt-1 border-t ui-divider pt-3.5 space-y-2 text-[0.8125rem] leading-[1.6]">
           <div className="text-xs font-bold tracking-[-0.01em] ui-ink-muted">
             수정 공지 변경점
           </div>
@@ -111,7 +114,7 @@ export function PatchOverviewCard({
                 {d.categories.map((cat) => (
                   <span
                     key={cat}
-                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-[var(--pill-bg)] text-xs font-semibold text-[var(--pill-ink)]"
+                    className="inline-flex items-center px-1.5 py-0.5 rounded border border-[var(--chip-border)] bg-[var(--bg-canvas)] text-xs font-semibold ui-ink-sub"
                   >
                     {formatDiffCategoryLabel(cat)}
                   </span>

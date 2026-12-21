@@ -78,7 +78,7 @@ export function AxiosStoryItem({
       }
       className={
         isSlim
-          ? `group relative flex h-[66px] w-full cursor-pointer flex-col justify-between overflow-hidden rounded-none pl-3 pr-4 py-2.5 text-left ${
+          ? `group relative flex min-h-[68px] w-full cursor-pointer flex-col justify-between overflow-hidden rounded-none pl-3.5 pr-4 py-2.5 text-left ${
               isFocused ? "rail-card-active" : "rail-card"
             }`
           : "axios-article group story-card"
@@ -104,7 +104,7 @@ export function AxiosStoryItem({
               key={cat}
               className={
                 isSlim
-                  ? "inline-flex shrink-0 whitespace-nowrap items-center px-2 py-0.5 rounded bg-[var(--pill-bg)] text-[11px] font-semibold tracking-[-0.01em] text-[var(--pill-ink)]"
+                  ? "inline-flex shrink-0 whitespace-nowrap items-center px-2 py-0.5 rounded bg-[var(--pill-bg)] text-[11px] font-bold tracking-[-0.01em] text-[var(--pill-ink)]"
                   : "story-cat"
               }
             >
@@ -115,7 +115,7 @@ export function AxiosStoryItem({
             <span
               className={
                 isSlim
-                  ? `shrink-0 whitespace-nowrap text-[11px] font-semibold tabular-nums ${revisionToneClass(effectiveRevision.kind)}`
+                  ? `shrink-0 whitespace-nowrap text-[11px] font-bold tabular-nums ${revisionToneClass(effectiveRevision.kind)}`
                   : `story-rev ${revisionToneClass(effectiveRevision.kind)}`
               }
             >
@@ -125,8 +125,13 @@ export function AxiosStoryItem({
           )}
         </div>
         {isSlim ? (
-          <div className="flex max-w-[44%] shrink-0 items-center justify-end overflow-hidden">
-            {firstPersona && firstPersonaImp ? (
+          <div className="flex max-w-[46%] shrink-0 items-center justify-end overflow-hidden">
+            {damagePct !== null ? (
+              <span className="inline-flex shrink-0 whitespace-nowrap items-center rounded bg-[var(--accent-sun)] px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-[var(--accent-sun-ink)]">
+                {damagePct > 0 ? "+" : ""}
+                {damagePct}%
+              </span>
+            ) : firstPersona && firstPersonaImp ? (
               <span
                 className={`inline-flex min-w-0 max-w-full items-center rounded bg-[var(--pill-bg)] px-1.5 py-0.5 text-[11px] font-semibold ${firstPersonaImp.toneClass}`}
               >
@@ -134,14 +139,9 @@ export function AxiosStoryItem({
                   [{firstPersonaImp.label}] {personaWhoLabel(firstPersona)}
                 </span>
               </span>
-            ) : damagePct !== null ? (
-              <span className="inline-flex shrink-0 whitespace-nowrap items-center rounded bg-[var(--pill-bg)] px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ui-ink">
-                이론 총딜 {damagePct > 0 ? "+" : ""}
-                {damagePct}%
-              </span>
             ) : item.bm_cost_breakdown ? (
-              <span className="inline-flex shrink-0 whitespace-nowrap items-center rounded bg-[var(--pill-bg)] px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ui-ink">
-                총 {formatKrw(item.bm_cost_breakdown.max_milestone_total)}
+              <span className="inline-flex shrink-0 whitespace-nowrap items-center rounded bg-[var(--accent-sun)] px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-[var(--accent-sun-ink)]">
+                {formatKrw(item.bm_cost_breakdown.max_milestone_total)}
               </span>
             ) : item.subtitle ? (
               <span className="inline-flex min-w-0 max-w-full items-center rounded bg-[var(--pill-bg)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--pill-ink)]">
@@ -151,13 +151,13 @@ export function AxiosStoryItem({
           </div>
         ) : (
           <span aria-hidden="true" className="story-more">
-            자세히 보기
+            <span>자세히 보기</span>
+            <span>→</span>
           </span>
         )}
       </div>
 
-      {/* 2. Headline & Summary — full cards: shrinkable body region so fixed-height
-          cards clip here instead of pushing the footer tags out of alignment */}
+      {/* 2. Headline & Summary — content-sized to avoid clipping critical numbers */}
       <div className={isSlim ? "contents" : "story-body"}>
         <div className={isSlim ? "mt-1.5 min-w-0" : "story-lead"}>
           <h2
@@ -166,8 +166,8 @@ export function AxiosStoryItem({
               isSlim
                 ? `truncate text-[0.9375rem] font-semibold leading-[1.35] tracking-[-0.02em] ${
                     isFocused
-                      ? "ui-ink"
-                      : "ui-ink-sub group-hover:ui-ink"
+                      ? "text-[var(--accent)] font-bold"
+                      : "ui-ink group-hover:text-[var(--accent)]"
                   }`
                 : "story-title"
             }
@@ -175,28 +175,24 @@ export function AxiosStoryItem({
             {item.title}
           </h2>
           {!isSlim && <p className="story-summary">{item.summary}</p>}
-          {/* Revision detail text lives in the detail view; the header `· 수정` badge
-              alone marks revised cards so bullets start on the same line everywhere. */}
         </div>
 
-        {/* 3. Core Details */}
+        {/* 3. Core Details — wrapped cleanly to 2 lines so numbers & caveats stay readable */}
         {!isSlim && details.length > 0 && (
           <ul className="story-bullets">
             {details.slice(0, 2).map((d, idx) => (
               <li key={idx} className="story-bullet">
                 <span aria-hidden="true" className="story-dot" />
-                <span className="min-w-0 truncate">{d}</span>
+                <span className="story-bullet-text">{d}</span>
               </li>
             ))}
           </ul>
         )}
       </div>
 
-      {/* 4. Scannable Metadata (badges, 1–2 lines) */}
+      {/* 4. Scannable Metadata (3-tier hierarchy: Sunburst KPI, Persona/Category Pill, Bordered Chip + Warning Strip) */}
       {!isSlim && hasMeta && (
         <div className="story-meta">
-          {/* Row 1 (desktop): core meta only — damage/structural/price/persona badges.
-              Row wrappers are `contents` on mobile so badges wrap naturally there. */}
           <div className="story-meta-row">
             {item.balance_analysis && (
               <>
@@ -209,7 +205,7 @@ export function AxiosStoryItem({
                     {item.balance_analysis.theoretical_damage_delta_pct}%
                   </span>
                 )}
-                {item.balance_analysis.structural_tags.map((tag, i) => (
+                {item.balance_analysis.structural_tags.slice(0, 3).map((tag, i) => (
                   <span key={i} className="story-badge-tag">
                     {formatStructuralTag(tag)}
                   </span>
@@ -239,7 +235,7 @@ export function AxiosStoryItem({
               )
             )}
 
-            {personaImpacts.map((pi, idx) => {
+            {personaImpacts.slice(0, 2).map((pi, idx) => {
               const imp = IMPACT_LABEL[pi.impact];
               const who = personaWhoLabel(pi);
               return (
@@ -248,24 +244,20 @@ export function AxiosStoryItem({
                   className={`story-badge-persona ${imp.toneClass}`}
                 >
                   <span className="min-w-0 truncate">
-                    [{imp.label}] <span className="ui-ink">{who}</span>
+                    [{imp.label}] <span className="ui-ink font-semibold">{who}</span>
                   </span>
                 </span>
               );
             })}
           </div>
 
-          {/* Row 2 (desktop): warnings only. Always rendered so core-meta row 1
-              stays on the same line even when a card has no warnings. */}
-          <div className="story-meta-row">
-            {warnings.length > 0 && (
-              <span className="story-badge-warn">
-                <span className="min-w-0 truncate">
-                  주의 · {warnings.join(" · ")}
-                </span>
-              </span>
-            )}
-          </div>
+          {warnings.length > 0 && (
+            <div className="story-warn">
+              <span className="font-bold shrink-0">주의</span>
+              <span aria-hidden="true">·</span>
+              <span className="min-w-0 ko-wrap">{warnings.join(" · ")}</span>
+            </div>
+          )}
         </div>
       )}
     </article>
