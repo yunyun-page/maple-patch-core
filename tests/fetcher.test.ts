@@ -144,6 +144,190 @@ describe("parsePatchHtml", () => {
     );
     expect(parsed.latestRevisionDate).toBe("2026-12-03");
   });
+
+  it("matches baseline Cheerio DOM-mutation output byte-for-byte on tables, br tags, nested blocks, and large notices", async () => {
+    const cheerio = await import("cheerio");
+
+    // Reference implementation matching the original in-place Cheerio DOM mutation pipeline
+    function baselineExtractBodyText(html: string): string {
+      const $ = cheerio.load(html);
+      $("script, style, noscript, iframe").remove();
+      $(".qs_info_wrap").remove();
+
+      const rootSelectors = [
+        ".new_board_con",
+        ".se-contents",
+        ".board_view_con",
+        ".contents_wrap",
+        "article",
+        "main",
+      ];
+      let root: ReturnType<typeof $> = $("body");
+      for (const selector of rootSelectors) {
+        const found = $(selector).first();
+        if (found.length > 0) {
+          root = found;
+          break;
+        }
+      }
+
+      root.find("table").each((_, table) => {
+        const rows: string[][] = [];
+        $(table)
+          .find("tr")
+          .each((__, tr) => {
+            const cells: string[] = [];
+            $(tr)
+              .find("th, td")
+              .each((___, cell) => {
+                const text = $(cell).text().replace(/\s+/g, " ").trim();
+                cells.push(text.replace(/\|/g, "\\|"));
+              });
+            if (cells.length > 0) rows.push(cells);
+          });
+        let md = "";
+        if (rows.length > 0) {
+          const colCount = Math.max(...rows.map((r) => r.length));
+          const padded = rows.map((r) => [
+            ...r,
+            ...Array(Math.max(0, colCount - r.length)).fill(""),
+          ]);
+          const header = `| ${padded[0].join(" | ")} |`;
+          const sep = `| ${Array(colCount).fill("---").join(" | ")} |`;
+          const body = padded.slice(1).map((r) => `| ${r.join(" | ")} |`);
+          md = ["", header, sep, ...body, ""].join("\n");
+        }
+        $(table).replaceWith(`\n${md}\n`);
+      });
+
+      root.find("br").replaceWith("\n");
+      root.find("p, div, li, h1, h2, h3, h4, h5, h6").each((_, el) => {
+        $(el).append("\n");
+      });
+
+      return root
+        .text()
+        .replace(/\r\n/g, "\n")
+        .replace(/[ \t]+\n/g, "\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+    }
+
+    const complexHtml = `
+      <!doctype html>
+      <html>
+        <head><title>복합 구조 테스트</title><style>.hidden{display:none}</style></head>
+        <body>
+          <div class="contents_wrap">
+            <div class="qs_info_wrap">
+              <p>99,999</p>
+              <p class="last">2026.12.17</p>
+            </div>
+            <div class="new_board_con">
+              <script>window.__ignored = "should not appear";</script>
+              <noscript>noscript ignored</noscript>
+              <iframe>iframe ignored</iframe>
+              <!-- HTML 주석 무시 -->
+              <h1>대제목</h1>
+              <div>
+                <h2>중제목</h2>
+                <p>첫 줄<br>둘째 줄<br/>셋째 줄   </p>
+                <ul>
+                  <li>항목 1<span>(인라인)</span></li>
+                  <li><div>중첩 블록 항목 2</div></li>
+                </ul>
+              </div>
+              <table>
+                <thead><tr><th>구분</th><th>값 | 참고</th><th>비고</th></tr></thead>
+                <tbody>
+                  <tr><td>  다중   공백  </td><td>A | B</td></tr>
+                  <tr><td><span>줄바꿈<br>셀</span></td><td>100%</td><td>완료</td></tr>
+                </tbody>
+              </table>
+              <table><tr></tr></table>
+              <div><p>중첩 테이블 앞</p><table><tr><td>외부</td><td><table><tr><td>내부</td></tr></table></td></tr></table></div>
+              <h3>소제목 3</h3><h4>소제목 4</h4><h5>소제목 5</h5><h6>소제목 6</h6>
+            </div>
+          </div>
+        </body>
+      </html>
+    `;
+
+    const complexParsed = parsePatchHtml(
+      complexHtml,
+      "https://maplestory.nexon.com/news/update/999",
+    );
+    const complexExpected = baselineExtractBodyText(complexHtml);
+    expect(complexParsed.bodyText).toBe(complexExpected);
+    expect(complexParsed.bodyText).not.toContain("should not appear");
+    expect(complexParsed.bodyText).not.toContain("noscript ignored");
+    expect(complexParsed.bodyText).not.toContain("iframe ignored");
+    expect(complexParsed.bodyText).not.toContain("HTML 주석");
+    expect(complexParsed.bodyText).toContain("| 구분 | 값 \\| 참고 | 비고 |");
+    expect(complexParsed.bodyText).toContain("| 다중 공백 | A \\| B |  |");
+
+    // Large notice regression test built from data/raw/1.2.422-live.txt
+    const rawLines = readFileSync(
+      path.join(process.cwd(), "data/raw/1.2.422-live.txt"),
+      "utf-8",
+    ).split("\n");
+    const htmlParts = [
+      '<!doctype html><html><head><title>클라이언트 1.2.422 업데이트 안내</title></head><body><div class="new_board_con"><div class="se-contents">',
+    ];
+    for (let i = 0; i < rawLines.length; ) {
+      const line = rawLines[i];
+      if (
+        line.startsWith("| ") &&
+        i + 1 < rawLines.length &&
+        rawLines[i + 1].startsWith("| ---")
+      ) {
+        htmlParts.push("<table>");
+        const parseRow = (l: string) =>
+          l
+            .replace(/^\|\s*/, "")
+            .replace(/\s*\|$/, "")
+            .split(" | ")
+            .map((c) => c.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"));
+        htmlParts.push(
+          `<tr>${parseRow(line).map((c) => `<th>${c}</th>`).join("")}</tr>`,
+        );
+        i += 2;
+        while (i < rawLines.length && rawLines[i].startsWith("| ")) {
+          htmlParts.push(
+            `<tr>${parseRow(rawLines[i]).map((c) => `<td>${c}</td>`).join("")}</tr>`,
+          );
+          i++;
+        }
+        htmlParts.push("</table>");
+      } else if (line.startsWith("## ")) {
+        htmlParts.push(`<h2>${line.slice(3)}</h2>`);
+        i++;
+      } else if (line.trim() === "") {
+        htmlParts.push("<br>");
+        i++;
+      } else {
+        const escaped = line
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;");
+        htmlParts.push(`<div><p>${escaped}</p></div>`);
+        i++;
+      }
+    }
+    htmlParts.push("</div></div></body></html>");
+    const largeHtml = htmlParts.join("\n");
+
+    const largeParsed = parsePatchHtml(
+      largeHtml,
+      "https://maplestory.nexon.com/news/update/819",
+    );
+    const largeExpected = baselineExtractBodyText(largeHtml);
+    expect(largeParsed.bodyText).toBe(largeExpected);
+    expect(largeParsed.sha256).toBe(
+      parsePatchHtml(largeHtml, "https://maplestory.nexon.com/news/update/819")
+        .sha256,
+    );
+  });
 });
 
 describe("fetchLivePatchNoticeWithFallback", () => {

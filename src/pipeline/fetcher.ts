@@ -5,6 +5,7 @@ import https from "node:https";
 import tls from "node:tls";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import * as cheerio from "cheerio";
+import type { AnyNode, Element } from "domhandler";
 import { extractLatestRevisionDate } from "../algorithms/revisions";
 import {
   DEFAULT_FETCH_TIMEOUT_MS,
@@ -201,22 +202,87 @@ export function extractRevisionNotes(rawText: string): string[] {
   return results;
 }
 
-function tableToMarkdown($: cheerio.CheerioAPI, tableEl: Parameters<typeof $>[0]): string {
+const SKIPPED_TAG_NAMES = new Set(["script", "style", "noscript", "iframe"]);
+const BLOCK_TAG_NAMES = new Set([
+  "p",
+  "div",
+  "li",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+]);
+const TR_TAG_NAMES = new Set(["tr"]);
+const CELL_TAG_NAMES = new Set(["th", "td"]);
+const QS_INFO_WRAP_RE = /(?:^|\s)qs_info_wrap(?:\s|$)/;
+
+function isElementNode(node: AnyNode): node is Element {
+  return node.type === "tag" || node.type === "script" || node.type === "style";
+}
+
+function shouldSkipElement(node: Element): boolean {
+  if (SKIPPED_TAG_NAMES.has(node.name)) return true;
+  const className = node.attribs?.class;
+  return Boolean(className && QS_INFO_WRAP_RE.test(className));
+}
+
+function collectPlainText(node: AnyNode, out: string[]): void {
+  if (node.type === "text") {
+    out.push(node.data);
+    return;
+  }
+  if (node.type === "comment") {
+    return;
+  }
+  if (isElementNode(node) && shouldSkipElement(node)) {
+    return;
+  }
+  if ("children" in node && Array.isArray(node.children)) {
+    for (const child of node.children) {
+      collectPlainText(child, out);
+    }
+  }
+}
+
+function collectDescendantElements(
+  parent: Element,
+  tagNames: ReadonlySet<string>,
+  out: Element[],
+): void {
+  for (const child of parent.children) {
+    if (!isElementNode(child) || shouldSkipElement(child)) {
+      continue;
+    }
+    if (tagNames.has(child.name)) {
+      out.push(child);
+    }
+    if (child.children.length > 0) {
+      collectDescendantElements(child, tagNames, out);
+    }
+  }
+}
+
+function tableNodeToMarkdown(tableEl: Element): string {
   const rows: string[][] = [];
-  $(tableEl)
-    .find("tr")
-    .each((_, tr) => {
-      const cells: string[] = [];
-      $(tr)
-        .find("th, td")
-        .each((__, cell) => {
-          const text = $(cell).text().replace(/\s+/g, " ").trim();
-          cells.push(text.replace(/\|/g, "\\|"));
-        });
-      if (cells.length > 0) {
-        rows.push(cells);
-      }
-    });
+  const trElements: Element[] = [];
+  collectDescendantElements(tableEl, TR_TAG_NAMES, trElements);
+
+  for (const tr of trElements) {
+    const cellElements: Element[] = [];
+    collectDescendantElements(tr, CELL_TAG_NAMES, cellElements);
+    const cells: string[] = [];
+    for (const cell of cellElements) {
+      const parts: string[] = [];
+      collectPlainText(cell, parts);
+      const text = parts.join("").replace(/\s+/g, " ").trim();
+      cells.push(text.replace(/\|/g, "\\|"));
+    }
+    if (cells.length > 0) {
+      rows.push(cells);
+    }
+  }
 
   if (rows.length === 0) return "";
   const colCount = Math.max(...rows.map((r) => r.length));
@@ -228,6 +294,55 @@ function tableToMarkdown($: cheerio.CheerioAPI, tableEl: Parameters<typeof $>[0]
   const sep = `| ${Array(colCount).fill("---").join(" | ")} |`;
   const body = padded.slice(1).map((r) => `| ${r.join(" | ")} |`);
   return ["", header, sep, ...body, ""].join("\n");
+}
+
+function walkPatchNodes(nodes: AnyNode[], out: string[]): void {
+  for (const node of nodes) {
+    if (node.type === "text") {
+      out.push(node.data);
+      continue;
+    }
+    if (node.type === "comment") {
+      continue;
+    }
+    if (isElementNode(node)) {
+      if (shouldSkipElement(node)) {
+        continue;
+      }
+      const tag = node.name;
+      if (tag === "table") {
+        const md = tableNodeToMarkdown(node);
+        out.push("\n", md, "\n");
+        continue;
+      }
+      if (tag === "br") {
+        out.push("\n");
+        continue;
+      }
+      if (node.children.length > 0) {
+        walkPatchNodes(node.children, out);
+      }
+      if (BLOCK_TAG_NAMES.has(tag)) {
+        out.push("\n");
+      }
+      continue;
+    }
+    if ("children" in node && Array.isArray(node.children)) {
+      walkPatchNodes(node.children, out);
+    }
+  }
+}
+
+function extractRootText(rootNodes: AnyNode[]): string {
+  const out: string[] = [];
+  for (const rootNode of rootNodes) {
+    if ("children" in rootNode && Array.isArray(rootNode.children)) {
+      walkPatchNodes(rootNode.children, out);
+    } else if (rootNode.type === "text") {
+      out.push(rootNode.data);
+    }
+  }
+  return out.join("");
 }
 
 function resolveUrl(src: string, baseUrl: string): string {
@@ -326,20 +441,9 @@ export function parsePatchHtml(
     }
   });
 
-  // Preserve tables as markdown before extracting text
-  root.find("table").each((_, table) => {
-    const md = tableToMarkdown($, table);
-    $(table).replaceWith(`\n${md}\n`);
-  });
-
-  root.find("br").replaceWith("\n");
-  root.find("p, div, li, h1, h2, h3, h4, h5, h6").each((_, el) => {
-    $(el).append("\n");
-  });
-
+  // Read-only DOM traversal preserving markdown tables and block/line breaks
   const rawText = stripTransientBoardMeta(
-    root
-      .text()
+    extractRootText(root.toArray())
       .replace(/\r\n/g, "\n")
       .replace(/[ \t]+\n/g, "\n")
       .replace(/\n{3,}/g, "\n\n")
