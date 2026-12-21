@@ -1,8 +1,21 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   evaluateLiveVerification,
   type LiveVerificationInput,
 } from "@/lib/verifyLive";
+
+const { execFileMock } = vi.hoisted(() => ({
+  execFileMock: vi.fn(),
+}));
+
+vi.mock("node:child_process", () => ({
+  execFile: execFileMock,
+}));
+
+import {
+  buildIdCoversExpectedSha,
+  parseBuildIdFromVersionJson,
+} from "../scripts/verify-live";
 
 const SHA = "bdbb2966e88f68f2248db8d19a9c6e6511e7b11c";
 const NEWER_SHA = "9999999999999999999999999999999999999999";
@@ -78,5 +91,130 @@ describe("evaluateLiveVerification", () => {
     });
 
     expect(errors).toEqual(["기대 커밋 SHA가 비어 있습니다."]);
+  });
+});
+
+describe("parseBuildIdFromVersionJson", () => {
+  it("returns trimmed buildId when version.json contains a non-empty string", () => {
+    expect(parseBuildIdFromVersionJson(JSON.stringify({ buildId: SHA }))).toBe(
+      SHA,
+    );
+    expect(
+      parseBuildIdFromVersionJson(JSON.stringify({ buildId: `  ${SHA}  ` })),
+    ).toBe(SHA);
+  });
+
+  it("returns null for non-string, empty, or malformed JSON values", () => {
+    expect(parseBuildIdFromVersionJson(JSON.stringify({ buildId: "" }))).toBeNull();
+    expect(parseBuildIdFromVersionJson(JSON.stringify({ buildId: "   " }))).toBeNull();
+    expect(parseBuildIdFromVersionJson(JSON.stringify({ buildId: 1234567890 }))).toBeNull();
+    expect(parseBuildIdFromVersionJson(JSON.stringify({ buildId: true }))).toBeNull();
+    expect(parseBuildIdFromVersionJson(JSON.stringify({ buildId: null }))).toBeNull();
+    expect(parseBuildIdFromVersionJson(JSON.stringify({ buildId: ["abc"] }))).toBeNull();
+    expect(parseBuildIdFromVersionJson("null")).toBeNull();
+    expect(parseBuildIdFromVersionJson("not-json")).toBeNull();
+  });
+});
+
+describe("buildIdCoversExpectedSha", () => {
+  beforeEach(() => {
+    execFileMock.mockReset();
+    execFileMock.mockImplementation(
+      (
+        _file: string,
+        _args: string[],
+        _options: unknown,
+        callback: (err: Error | null, stdout?: string, stderr?: string) => void,
+      ) => {
+        callback(null, "", "");
+      },
+    );
+  });
+
+  it.each(["--help", "--all", "-a", "-1234567"])(
+    "rejects leading-dash buildId (%s) without invoking git",
+    async (maliciousBuildId) => {
+      await expect(
+        buildIdCoversExpectedSha(SHA, maliciousBuildId),
+      ).resolves.toBeNull();
+      await expect(
+        buildIdCoversExpectedSha(maliciousBuildId, maliciousBuildId),
+      ).resolves.toBeNull();
+      expect(execFileMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["--help", "--all", "-a"])(
+    "rejects leading-dash expectedSha (%s) without invoking git",
+    async (maliciousExpectedSha) => {
+      await expect(
+        buildIdCoversExpectedSha(maliciousExpectedSha, SHA),
+      ).resolves.toBeNull();
+      expect(execFileMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["not-a-sha", "HEAD", "origin/main", "zzzzzzz", "123456", "a".repeat(41)])(
+    "rejects non-hex or out-of-range buildId (%s) without invoking git",
+    async (invalidBuildId) => {
+      await expect(
+        buildIdCoversExpectedSha(SHA, invalidBuildId),
+      ).resolves.toBeNull();
+      expect(execFileMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([String(Date.now()), "1712345678901", "1712345678"])(
+    "returns null for numeric timestamp fallback buildId (%s) without invoking git",
+    async (timestampBuildId) => {
+      await expect(
+        buildIdCoversExpectedSha(SHA, timestampBuildId),
+      ).resolves.toBeNull();
+      expect(execFileMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("returns true immediately when valid SHAs match exactly", async () => {
+    await expect(buildIdCoversExpectedSha(SHA, SHA)).resolves.toBe(true);
+    expect(execFileMock).not.toHaveBeenCalled();
+  });
+
+  it("passes -- before positional commit arguments when checking ancestry", async () => {
+    await expect(buildIdCoversExpectedSha(SHA, NEWER_SHA)).resolves.toBe(true);
+
+    expect(execFileMock).toHaveBeenCalledTimes(2);
+    expect(execFileMock.mock.calls[0]?.slice(0, 2)).toEqual([
+      "git",
+      ["fetch", "--no-tags", "origin", "main"],
+    ]);
+    expect(execFileMock.mock.calls[1]?.slice(0, 2)).toEqual([
+      "git",
+      ["merge-base", "--is-ancestor", "--", SHA, NEWER_SHA],
+    ]);
+  });
+
+  it("returns false when git merge-base exits with code 1", async () => {
+    execFileMock.mockImplementation(
+      (
+        _file: string,
+        args: string[],
+        _options: unknown,
+        callback: (
+          err: (Error & { code?: number }) | null,
+          stdout?: string,
+          stderr?: string,
+        ) => void,
+      ) => {
+        if (args[0] === "merge-base") {
+          const err = new Error("not ancestor") as Error & { code?: number };
+          err.code = 1;
+          callback(err);
+          return;
+        }
+        callback(null, "", "");
+      },
+    );
+
+    await expect(buildIdCoversExpectedSha(SHA, OLDER_SHA)).resolves.toBe(false);
   });
 });

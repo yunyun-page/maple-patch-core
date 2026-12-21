@@ -55,6 +55,33 @@ async function fetchText(url: string): Promise<{ status: number; text: string }>
   return { status: res.status, text: await res.text() };
 }
 
+const COMMIT_SHA_RE = /^[0-9a-f]{7,40}$/i;
+// Date.now() 등 타임스탬프 폴백(10~14자리 숫자)은 커밋 SHA가 아니므로 git 호출 전 제외합니다.
+const NUMERIC_TIMESTAMP_RE = /^\d{10,14}$/;
+
+export function isValidCommitSha(value: string): boolean {
+  return COMMIT_SHA_RE.test(value) && !NUMERIC_TIMESTAMP_RE.test(value);
+}
+
+export function parseBuildIdFromVersionJson(text: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (
+      parsed === null ||
+      typeof parsed !== "object" ||
+      !("buildId" in parsed)
+    ) {
+      return null;
+    }
+    const raw = (parsed as { buildId?: unknown }).buildId;
+    if (typeof raw !== "string") return null;
+    const trimmed = raw.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * 라이브 buildId가 기대 커밋을 포함(동일하거나 후손)하는지 git 이력으로 판정합니다.
  * 판정할 수 없으면 null을 반환하고 내용 검사로 대체합니다.
@@ -64,6 +91,9 @@ export async function buildIdCoversExpectedSha(
   buildId: string | null,
 ): Promise<boolean | null> {
   if (!buildId || !expectedSha) return null;
+  if (!isValidCommitSha(expectedSha) || !isValidCommitSha(buildId)) {
+    return null;
+  }
   if (buildId === expectedSha) return true;
   try {
     await execFileAsync("git", ["fetch", "--no-tags", "origin", "main"], {
@@ -71,7 +101,7 @@ export async function buildIdCoversExpectedSha(
     });
     await execFileAsync(
       "git",
-      ["merge-base", "--is-ancestor", expectedSha, buildId],
+      ["merge-base", "--is-ancestor", "--", expectedSha, buildId],
       { timeout: 15_000 },
     );
     return true;
@@ -146,12 +176,7 @@ async function main(): Promise<void> {
   let errors: string[] = [];
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const versionRes = await fetchText(`${args.baseUrl}/version.json`);
-    buildId = null;
-    try {
-      buildId = (JSON.parse(versionRes.text) as { buildId?: string }).buildId ?? null;
-    } catch {
-      buildId = null;
-    }
+    buildId = parseBuildIdFromVersionJson(versionRes.text);
 
     const covers = await buildIdCoversExpectedSha(args.expectedSha, buildId);
     if (buildId && buildId !== args.expectedSha) {
