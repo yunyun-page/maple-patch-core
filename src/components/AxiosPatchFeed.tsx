@@ -778,15 +778,6 @@ export function AxiosPatchFeed({
             aria-label="패치 항목 목록"
             className="relative flex w-[348px] shrink-0 min-h-0"
           >
-            <div className="pointer-events-auto absolute -left-3 top-0 bottom-0 flex w-3">
-              <RailScrollSlider
-                scrollRef={railScrollRef}
-                metrics={railMetrics}
-                ariaLabel="패치 항목 목록 스크롤"
-                controlsId="detail-rail-list"
-                className="rail-slider-edge-right"
-              />
-            </div>
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               {slides[0]?.type === "overview" && (
                 <button
@@ -795,7 +786,7 @@ export function AxiosPatchFeed({
                   ref={(el) => registerSlimElement("__overview__", el)}
                   aria-current={overviewOpen || undefined}
                   onClick={() => goToSlide(0)}
-                  className={`group relative flex h-[66px] w-full shrink-0 cursor-pointer flex-col justify-between overflow-hidden rounded-none pl-3 pr-4 py-2.5 text-left rail-pinned-header ${
+                  className={`group relative mb-1 flex h-[66px] w-full shrink-0 cursor-pointer flex-col justify-between overflow-hidden rounded-none pl-3.5 pr-4 py-2.5 text-left rail-pinned-header ${
                     overviewOpen ? "rail-card-active" : "rail-card"
                   }`}
                 >
@@ -810,22 +801,32 @@ export function AxiosPatchFeed({
                   <span
                     className={`mt-1.5 block truncate text-[0.9375rem] font-semibold leading-[1.35] tracking-[-0.02em] ${
                       overviewOpen
-                        ? "ui-ink"
-                        : "ui-ink-sub group-hover:ui-ink"
+                        ? "text-[var(--accent)] font-bold"
+                        : "ui-ink group-hover:text-[var(--accent)]"
                     }`}
                   >
                     {patch.title}
                   </span>
                 </button>
               )}
-              <div
-                id="detail-rail-list"
-                ref={railScrollRef}
-                onScroll={syncRailMetrics}
-                data-fade-top={railMetrics.fadeTop ? "true" : "false"}
-                data-fade-bottom={railMetrics.fadeBottom ? "true" : "false"}
-                className="rail-list-fade modal-scroll-hidden min-h-0 flex-1 overflow-y-auto overscroll-contain [scroll-behavior:auto]"
-              >
+              <div className="relative flex min-h-0 flex-1">
+                <div className="pointer-events-auto absolute -left-3 top-0 bottom-0 flex w-3">
+                  <RailScrollSlider
+                    scrollRef={railScrollRef}
+                    metrics={railMetrics}
+                    ariaLabel="패치 항목 목록 스크롤"
+                    controlsId="detail-rail-list"
+                    className="rail-slider-edge-right"
+                  />
+                </div>
+                <div
+                  id="detail-rail-list"
+                  ref={railScrollRef}
+                  onScroll={syncRailMetrics}
+                  data-fade-top={railMetrics.fadeTop ? "true" : "false"}
+                  data-fade-bottom={railMetrics.fadeBottom ? "true" : "false"}
+                  className="rail-list-fade modal-scroll-hidden min-h-0 flex-1 overflow-y-auto overscroll-contain [scroll-behavior:auto]"
+                >
                 <div className="pb-12">
                   {slides.map((slide) => {
                     if (slide.type === "overview") return null;
@@ -850,6 +851,7 @@ export function AxiosPatchFeed({
                     );
                   })}
                 </div>
+              </div>
               </div>
             </div>
           </aside>
