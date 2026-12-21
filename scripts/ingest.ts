@@ -9,12 +9,15 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ISO_DATE_RE, VERSION_RE, isSafeId } from "@/lib/safeId";
 import {
+  fetchLiveNoticeDetails,
   fetchLivePatchNoticeWithFallback,
   fetchLatestTestworldNotice,
   fetchPatchNotice,
+  inspectLatestLiveNoticeWithFallback,
   isCloudflareBlockError,
   isGameMaintenanceError,
   loadRawNotice,
+  type FetchedPatchNotice,
 } from "@/pipeline/fetcher";
 import { extractVersionFromTitle } from "@/pipeline/nexonApi";
 import { analyzePatch } from "@/pipeline/analyzer";
@@ -22,7 +25,7 @@ import { rebuildPatchIndexFile } from "@/lib/patchIndex";
 import { shouldPauseLiveSyncDuringTestWeek } from "@/lib/patchCycle";
 import { PatchIndexSchema, type PatchIndexEntry } from "@/lib/schema";
 
-interface CliArgs {
+export interface CliArgs {
   url?: string;
   file?: string;
   version?: string;
@@ -350,17 +353,71 @@ function formatSummaryTable(rows: Array<[string, string]>): string {
   return lines.join("\n");
 }
 
+async function loadPatchIndexEntries(
+  patchesDir: string,
+): Promise<PatchIndexEntry[]> {
+  const indexRaw = await readIfExists(path.join(patchesDir, "index.json"));
+  if (!indexRaw) return [];
+  try {
+    return PatchIndexSchema.parse(JSON.parse(indexRaw));
+  } catch {
+    return [];
+  }
+}
+
+async function readRawMetaPublishedAt(
+  rawDir: string,
+  patchId: string,
+): Promise<string | undefined> {
+  const metaRaw = await readIfExists(path.join(rawDir, `${patchId}.meta.json`));
+  if (!metaRaw) return undefined;
+  try {
+    const parsed = JSON.parse(metaRaw) as { publishedAt?: unknown };
+    return typeof parsed.publishedAt === "string" && parsed.publishedAt.trim()
+      ? parsed.publishedAt.trim()
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function reportPausedLiveSync(params: {
+  patchId: string;
+  publishedAt: string;
+  activeTestPatch: PatchIndexEntry | null;
+  reason?: string;
+}): Promise<void> {
+  console.log(`[ingest] ${params.reason}`);
+  await appendStepSummary(
+    formatSummaryTable([
+      ["상태", "본섭 자동 갱신 정지 (테섭 메인 패치 주간 · 비용 0원)"],
+      ["대상 패치", `\`${params.patchId}\` (${params.publishedAt})`],
+      [
+        "진행 중 테섭",
+        params.activeTestPatch
+          ? `\`${params.activeTestPatch.id}\` (${params.activeTestPatch.publishedAt})`
+          : "-",
+      ],
+    ]),
+  );
+}
+
 /**
  * 수집 계층만 서버(본섭 API / 테섭 크롤링 / 로컬 파일)별로 분기하고,
  * 이후 본문·해시·Diff·분석·회귀 가드·저장 로직은 본섭/테섭 동일하게 처리합니다.
  */
-async function fetchNoticeForServer(args: CliArgs, rawDir: string) {
+async function fetchNoticeForServer(
+  args: CliArgs,
+  rawDir: string,
+  options?: { apiKey?: string; fetchImpl?: typeof fetch },
+) {
+  const fetchImpl = options?.fetchImpl ?? fetch;
   if (args.file) {
     return loadRawNotice(args.file, args.url);
   }
   if (args.server === "test") {
     return args.latest
-      ? fetchLatestTestworldNotice(fetch, {
+      ? fetchLatestTestworldNotice(fetchImpl, {
           loadPreservedNotices: async (detectedVersion) => {
             const prevMetaRaw = await readIfExists(
               path.join(rawDir, `${detectedVersion}-test.meta.json`),
@@ -378,14 +435,108 @@ async function fetchNoticeForServer(args: CliArgs, rawDir: string) {
             }
           },
         })
-      : fetchPatchNotice(args.url!);
+      : fetchPatchNotice(args.url!, fetchImpl);
   }
   return fetchLivePatchNoticeWithFallback({
     url: args.url,
     noticeId: args.noticeId,
     latest: args.latest,
     preferCrawl: args.crawl,
+    apiKey: options?.apiKey,
+    fetchImpl,
   });
+}
+
+export type AcquireNoticeResult =
+  | {
+      paused: true;
+      patchId: string;
+      publishedAt: string;
+      activeTestPatch: PatchIndexEntry | null;
+      reason?: string;
+    }
+  | {
+      paused: false;
+      fetched: FetchedPatchNotice;
+    };
+
+/**
+ * 본섭 자동 수집(--server live --latest, --file/--url/--notice-id 미지정)은
+ * 1단계 목록 메타데이터만 먼저 확인해 테섭 메인 패치 주간 정지 여부를 판정한 뒤,
+ * 정지가 아닐 때만 2단계 상세 본문을 내려받습니다.
+ */
+export async function acquireNoticeForIngest(params: {
+  args: CliArgs;
+  rawDir: string;
+  patchesDir: string;
+  apiKey?: string;
+  fetchImpl?: typeof fetch;
+  todayIso?: string;
+}): Promise<AcquireNoticeResult> {
+  const { args, rawDir, patchesDir, apiKey, fetchImpl, todayIso } = params;
+
+  if (
+    args.server === "live" &&
+    args.latest &&
+    !args.file &&
+    !args.url &&
+    args.noticeId === undefined
+  ) {
+    const candidate = await inspectLatestLiveNoticeWithFallback({
+      preferCrawl: args.crawl,
+      apiKey,
+      fetchImpl,
+    });
+
+    const candidateVersion =
+      args.version ??
+      candidate.version ??
+      extractVersionFromTitle(candidate.primaryTitle) ??
+      undefined;
+
+    if (candidateVersion) {
+      const candidatePatchId = `${candidateVersion}-${args.server}`;
+      const localPublishedAt = await readRawMetaPublishedAt(
+        rawDir,
+        candidatePatchId,
+      );
+      const candidatePublishedAt = args.dateExplicit
+        ? args.publishedAt
+        : (localPublishedAt ?? candidate.publishedAt);
+
+      if (candidatePublishedAt) {
+        const existingEntries = await loadPatchIndexEntries(patchesDir);
+        const pauseCheck = shouldPauseLiveSyncDuringTestWeek({
+          fetchedLivePatchId: candidatePatchId,
+          fetchedLivePublishedAt: candidatePublishedAt,
+          existingEntries,
+          force: args.force,
+          todayIso,
+        });
+        if (pauseCheck.paused) {
+          return {
+            paused: true,
+            patchId: candidatePatchId,
+            publishedAt: candidatePublishedAt,
+            activeTestPatch: pauseCheck.activeTestPatch,
+            reason: pauseCheck.reason,
+          };
+        }
+      }
+    }
+
+    const fetched = await fetchLiveNoticeDetails(candidate, {
+      apiKey,
+      fetchImpl,
+    });
+    return { paused: false, fetched };
+  }
+
+  const fetched = await fetchNoticeForServer(args, rawDir, {
+    apiKey,
+    fetchImpl,
+  });
+  return { paused: false, fetched };
 }
 
 async function main() {
@@ -428,9 +579,9 @@ async function main() {
   const prevCfState = await readCloudflareBlockState(cfStateFile, cfTtlHours);
 
   console.log(`[ingest] 패치 원문 수집 시작 (server=${args.server})`);
-  let fetched: Awaited<ReturnType<typeof fetchNoticeForServer>>;
+  let acquired: AcquireNoticeResult;
   try {
-    fetched = await fetchNoticeForServer(args, rawDir);
+    acquired = await acquireNoticeForIngest({ args, rawDir, patchesDir });
     const recovery = evaluateCloudflareRecovery({
       stateFile: cfStateFile,
       prevState: prevCfState,
@@ -488,6 +639,13 @@ async function main() {
     throw err;
   }
 
+  if (acquired.paused) {
+    await reportPausedLiveSync(acquired);
+    return;
+  }
+
+  const fetched = acquired.fetched;
+
   const version = args.version ?? extractVersionFromTitle(fetched.title) ?? undefined;
   if (!version) {
     throw new Error(
@@ -524,15 +682,7 @@ async function main() {
   // 테섭 메인 패치 주간이 진행 중일 때는 이전 본섭 패치의 자동 갱신을 정지합니다.
   // (새 본섭 정식 패치가 올라오거나 --force / --url / --file 지정 시에는 정상 진행)
   if (args.server === "live" && !args.file && !args.url) {
-    let existingEntries: PatchIndexEntry[] = [];
-    const indexRaw = await readIfExists(path.join(patchesDir, "index.json"));
-    if (indexRaw) {
-      try {
-        existingEntries = PatchIndexSchema.parse(JSON.parse(indexRaw));
-      } catch {
-        existingEntries = [];
-      }
-    }
+    const existingEntries = await loadPatchIndexEntries(patchesDir);
     const pauseCheck = shouldPauseLiveSyncDuringTestWeek({
       fetchedLivePatchId: patchId,
       fetchedLivePublishedAt: publishedAt,
@@ -540,19 +690,12 @@ async function main() {
       force: args.force,
     });
     if (pauseCheck.paused) {
-      console.log(`[ingest] ${pauseCheck.reason}`);
-      await appendStepSummary(
-        formatSummaryTable([
-          ["상태", "본섭 자동 갱신 정지 (테섭 메인 패치 주간 · 비용 0원)"],
-          ["대상 패치", `\`${patchId}\` (${publishedAt})`],
-          [
-            "진행 중 테섭",
-            pauseCheck.activeTestPatch
-              ? `\`${pauseCheck.activeTestPatch.id}\` (${pauseCheck.activeTestPatch.publishedAt})`
-              : "-",
-          ],
-        ]),
-      );
+      await reportPausedLiveSync({
+        patchId,
+        publishedAt,
+        activeTestPatch: pauseCheck.activeTestPatch,
+        reason: pauseCheck.reason,
+      });
       return;
     }
   }
