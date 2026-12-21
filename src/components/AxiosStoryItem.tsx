@@ -88,7 +88,7 @@ export function AxiosStoryItem({
       }
       className={
         isSlim
-          ? `group relative flex min-h-[68px] w-full cursor-pointer flex-col justify-between overflow-hidden rounded-none pl-3.5 pr-4 py-2.5 text-left ${
+          ? `group relative flex min-h-[68px] w-full cursor-pointer flex-col justify-between overflow-hidden rounded-none pl-3 pr-4 py-2.5 text-left ${
               isFocused ? "rail-card-active" : "rail-card"
             }`
           : "axios-article group flex flex-col justify-between min-h-[320px] h-full rounded-2xl p-5 sm:p-6 cursor-pointer text-left"
@@ -109,6 +109,12 @@ export function AxiosStoryItem({
               : "flex min-w-0 flex-wrap items-center gap-1.5"
           }
         >
+          {isSlim && isFocused && (
+            <span
+              className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent-vivid)]"
+              aria-hidden="true"
+            />
+          )}
           {item.categories.map((cat) => (
             <span
               key={cat}
@@ -137,7 +143,7 @@ export function AxiosStoryItem({
         {isSlim ? (
           <div className="flex max-w-[46%] shrink-0 items-center justify-end overflow-hidden">
             {damagePct !== null ? (
-              <span className="inline-flex shrink-0 whitespace-nowrap items-center rounded bg-[var(--accent-sun)] px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-[var(--accent-sun-ink)]">
+              <span className="inline-flex shrink-0 whitespace-nowrap items-center rounded border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-[var(--badge-highlight-ink)]">
                 {damagePct > 0 ? "+" : ""}
                 {damagePct}%
               </span>
@@ -150,7 +156,7 @@ export function AxiosStoryItem({
                 </span>
               </span>
             ) : item.bm_cost_breakdown ? (
-              <span className="inline-flex shrink-0 whitespace-nowrap items-center rounded bg-[var(--accent-sun)] px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-[var(--accent-sun-ink)]">
+              <span className="inline-flex shrink-0 whitespace-nowrap items-center rounded border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-[var(--badge-highlight-ink)]">
                 {formatKrw(item.bm_cost_breakdown.max_milestone_total)}
               </span>
             ) : item.subtitle ? (
@@ -177,10 +183,10 @@ export function AxiosStoryItem({
             id={isSlim ? `item-slim-title-${item.id}` : `item-title-${item.id}`}
             className={
               isSlim
-                ? `truncate text-[0.9375rem] font-semibold leading-[1.35] tracking-[-0.02em] ${
+                ? `truncate text-[0.9375rem] leading-[1.35] tracking-[-0.02em] ${
                     isFocused
-                      ? "text-[var(--accent)] font-bold"
-                      : "ui-ink group-hover:text-[var(--accent)]"
+                      ? "ui-ink font-bold"
+                      : "ui-ink-sub font-semibold group-hover:ui-ink"
                   }`
                 : "line-clamp-2 text-[1.125rem] sm:text-[1.1875rem] font-bold leading-[1.38] tracking-[-0.02em] ui-ink ko-heading transition-colors group-hover:text-[var(--accent)]"
             }
@@ -217,7 +223,7 @@ export function AxiosStoryItem({
             {item.balance_analysis && (
               <>
                 {item.balance_analysis.theoretical_damage_delta_pct !== null && (
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[var(--accent-sun)] text-xs font-bold tabular-nums text-[var(--accent-sun-ink)]">
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-md border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] text-xs font-bold tabular-nums text-[var(--badge-highlight-ink)]">
                     이론 총딜{" "}
                     {item.balance_analysis.theoretical_damage_delta_pct > 0
                       ? "+"
@@ -235,7 +241,7 @@ export function AxiosStoryItem({
 
             {item.bm_cost_breakdown ? (
               <>
-                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[var(--accent-sun)] text-xs font-bold tabular-nums text-[var(--accent-sun-ink)]">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] text-xs font-bold tabular-nums text-[var(--badge-highlight-ink)]">
                   총 {formatKrw(item.bm_cost_breakdown.max_milestone_total)}
                 </span>
                 <span className={`${CHIP_CLASS} tabular-nums ui-ink-sub`}>

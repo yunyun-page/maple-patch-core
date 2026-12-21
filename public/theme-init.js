@@ -12,6 +12,6 @@
       document.documentElement.classList.remove("dark");
     }
     var tc = document.getElementById("meta-theme-color");
-    if (tc) tc.setAttribute("content", isDark ? "#17110E" : "#FFF4E0");
+    if (tc) tc.setAttribute("content", isDark ? "#0E0E0E" : "#FFF4E0");
   } catch (e) {}
 })();
