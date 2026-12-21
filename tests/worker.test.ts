@@ -86,4 +86,20 @@ describe("Cloudflare Worker (/version.json, asset caching, security headers)", (
       CONTENT_SECURITY_POLICY,
     );
   });
+
+  it("caches build-scoped /patch-data/ JSON assets immutably for one year", async () => {
+    const { env } = createMockEnv();
+    const res = await worker.fetch(
+      new Request(
+        "https://maplepatch.yunyun.page/patch-data/abc123/1.2.421-live.json",
+      ),
+      env,
+    );
+    expect(res.headers.get("Cache-Control")).toBe(
+      "public, max-age=31536000, immutable",
+    );
+    expect(res.headers.get("Content-Security-Policy")).toBe(
+      CONTENT_SECURITY_POLICY,
+    );
+  });
 });

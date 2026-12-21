@@ -69,7 +69,9 @@ export function formatKrw(amount: number): string {
 }
 
 /** 페르소나 영향의 대상 표기: 직업별 영향이면 직업명을, 아니면 그룹 라벨을 반환합니다. */
-export function personaWhoLabel(pi: PersonaImpact): string {
+export function personaWhoLabel(
+  pi: Pick<PersonaImpact, "group" | "job">,
+): string {
   return pi.group === "job_specific" && pi.job
     ? pi.job
     : PERSONA_GROUP_LABEL[pi.group];

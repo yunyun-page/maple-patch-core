@@ -55,8 +55,11 @@ async function handleWorkerFetch(
   }
 
   const assetRes = await env.ASSETS.fetch(request);
-  // 해시 파일명(_astro/*)은 배포 시 URL이 바뀌므로 장기 불변 캐시 적용
-  if (url.pathname.startsWith("/_astro/")) {
+  // 해시 파일명(_astro/*)과 빌드 버전 경로(patch-data/*)는 배포 시 URL이 바뀌므로 장기 불변 캐시 적용
+  if (
+    url.pathname.startsWith("/_astro/") ||
+    url.pathname.startsWith("/patch-data/")
+  ) {
     const headers = new Headers(assetRes.headers);
     headers.set("Cache-Control", "public, max-age=31536000, immutable");
     return withSecurityHeaders(

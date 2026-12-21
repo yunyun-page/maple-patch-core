@@ -3,13 +3,12 @@ import {
   revisionKindLabel,
   revisionToneClass,
 } from "@/lib/labels";
-import { resolveDiffMeta } from "@/algorithms/revisions";
+import type { PatchFeedSummary } from "@/lib/feedSummary";
 import type { PatchLifecycleInfo } from "@/lib/patchCycle";
-import type { PatchIndexEntry, PatchSummary } from "@/lib/schema";
+import type { PatchIndexEntry } from "@/lib/schema";
 
 interface PatchOverviewCardProps {
-  patch: PatchSummary;
-  fallbackYear: string;
+  patch: PatchFeedSummary;
   lifecycle?: PatchLifecycleInfo;
   activeTestPatch?: PatchIndexEntry | null;
   isFocused: boolean;
@@ -19,13 +18,13 @@ interface PatchOverviewCardProps {
 
 export function PatchOverviewCard({
   patch,
-  fallbackYear,
   lifecycle,
   activeTestPatch,
   isFocused,
   onHoverChange,
   onOpen,
 }: PatchOverviewCardProps) {
+  const diffs = patch.diff_from_prev ?? [];
   const statusToneClass =
     lifecycle?.status === "active"
       ? "text-[var(--tone-positive)]"
@@ -92,38 +91,35 @@ export function PatchOverviewCard({
         ))}
       </ol>
 
-      {patch.diff_from_prev.length > 0 && (
+      {diffs.length > 0 && (
         <div className="mt-3.5 border-t ui-divider pt-3.5 space-y-2 text-[0.8125rem] leading-[1.6]">
           <div className="text-xs font-bold tracking-[-0.01em] ui-ink-muted">
             수정 공지 변경점
           </div>
-          {patch.diff_from_prev.map((d, idx) => {
-            const meta = resolveDiffMeta(d, fallbackYear);
-            return (
-              <div
-                key={idx}
-                className="flex flex-wrap items-center gap-x-1.5 gap-y-1 ui-ink-sub ko-wrap"
+          {diffs.map((d, idx) => (
+            <div
+              key={idx}
+              className="flex flex-wrap items-center gap-x-1.5 gap-y-1 ui-ink-sub ko-wrap"
+            >
+              <span
+                className={`inline-flex items-center px-1.5 py-0.5 rounded bg-[var(--pill-bg)] text-xs font-semibold tabular-nums ${revisionToneClass(d.kind)}`}
               >
-                <span
-                  className={`inline-flex items-center px-1.5 py-0.5 rounded bg-[var(--pill-bg)] text-xs font-semibold tabular-nums ${revisionToneClass(meta.kind)}`}
-                >
-                  {meta.dateShort ? `${meta.dateShort} ` : ""}
-                  {revisionKindLabel(meta.kind)}
-                </span>
-                <span className="inline-flex flex-wrap items-center gap-1">
-                  {d.categories.map((cat) => (
-                    <span
-                      key={cat}
-                      className="inline-flex items-center px-1.5 py-0.5 rounded bg-[var(--pill-bg)] text-xs font-semibold text-[var(--pill-ink)]"
-                    >
-                      {formatDiffCategoryLabel(cat)}
-                    </span>
-                  ))}
-                </span>
-                <span className="ui-ink font-medium">{d.summary}</span>
-              </div>
-            );
-          })}
+                {d.dateShort ? `${d.dateShort} ` : ""}
+                {revisionKindLabel(d.kind)}
+              </span>
+              <span className="inline-flex flex-wrap items-center gap-1">
+                {d.categories.map((cat) => (
+                  <span
+                    key={cat}
+                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-[var(--pill-bg)] text-xs font-semibold text-[var(--pill-ink)]"
+                  >
+                    {formatDiffCategoryLabel(cat)}
+                  </span>
+                ))}
+              </span>
+              <span className="ui-ink font-medium">{d.summary}</span>
+            </div>
+          ))}
         </div>
       )}
     </article>

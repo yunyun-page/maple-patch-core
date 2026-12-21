@@ -4,6 +4,7 @@ import type { KeyboardEvent, RefObject } from "react";
 interface PatchSearchInputProps {
   value: string;
   onChange: (next: string) => void;
+  onFocus?: () => void;
   /** Result count shown while a query is active; null hides it. */
   resultCount?: number | null;
   inputRef?: RefObject<HTMLInputElement | null>;
@@ -12,6 +13,7 @@ interface PatchSearchInputProps {
 export function PatchSearchInput({
   value,
   onChange,
+  onFocus,
   resultCount,
   inputRef,
 }: PatchSearchInputProps) {
@@ -42,6 +44,7 @@ export function PatchSearchInput({
           type="search"
           value={value}
           onChange={(e) => onChange(e.target.value)}
+          onFocus={onFocus}
           onKeyDown={handleKeyDown}
           placeholder="제목·내용 검색"
           aria-label="패치 항목 검색"
