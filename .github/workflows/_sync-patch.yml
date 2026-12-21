@@ -37,6 +37,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   ingest:
@@ -84,8 +85,11 @@ jobs:
           # OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || '' }}
           # OPENROUTER_FREE_ONLY: "true"
           NEXON_OPEN_API_KEY: ${{ secrets.NEXON_OPEN_API_KEY }}
+          INGEST_CRAWL_PROXY_URL: ${{ secrets.INGEST_CRAWL_PROXY_URL }}
           INGEST_CF_STATE_FILE: ${{ runner.temp }}/cf-block-state.json
           INGEST_CF_MAX_CONSECUTIVE_BLOCKS: "3"
+          INGEST_CF_MAX_DEFERRAL_HOURS: ${{ vars.INGEST_CF_MAX_DEFERRAL_HOURS || '2' }}
+          INGEST_MAINTENANCE_MAX_DEFERRAL_HOURS: ${{ vars.INGEST_MAINTENANCE_MAX_DEFERRAL_HOURS || '6' }}
           INPUT_SERVER: ${{ inputs.server }}
           INPUT_URL: ${{ inputs.url }}
           INPUT_VERSION: ${{ inputs.version }}
@@ -231,6 +235,24 @@ jobs:
             echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
             echo "- **Git / 배포**: \`chore(data): sync patch $LABEL\` 커밋·푸시 완료 → \`deploy.yml\` 자동 실행" >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: Manage ingest alert issue
+        if: always() && (steps.ingest.outputs.alert_needed == 'true' || steps.ingest.outputs.ingest_status == 'ok')
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INGEST_ALERT_WEBHOOK_URL: ${{ secrets.INGEST_ALERT_WEBHOOK_URL }}
+          INPUT_SERVER: ${{ inputs.server }}
+          INGEST_STATUS: ${{ steps.ingest.outputs.ingest_status }}
+          ALERT_NEEDED: ${{ steps.ingest.outputs.alert_needed }}
+          ALERT_ERROR_TYPE: ${{ steps.ingest.outputs.alert_error_type }}
+          ALERT_SERVER: ${{ steps.ingest.outputs.alert_server }}
+          ALERT_REASON: ${{ steps.ingest.outputs.alert_reason }}
+          ALERT_CONSECUTIVE_COUNT: ${{ steps.ingest.outputs.alert_consecutive_count }}
+          ALERT_FIRST_AT: ${{ steps.ingest.outputs.alert_first_at }}
+          ALERT_ELAPSED_MINUTES: ${{ steps.ingest.outputs.alert_elapsed_minutes }}
+          ALERT_MESSAGE: ${{ steps.ingest.outputs.alert_message }}
+        run: npm run ingest:alert
 
   deploy:
     needs: ingest
