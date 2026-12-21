@@ -80,7 +80,8 @@ const websiteJsonLdJson = websiteJsonLd
     <title>{title}</title>
     <meta name="description" content={description} />
     {noindex && <meta name="robots" content="noindex, follow" />}
-    <meta id="meta-theme-color" name="theme-color" content="#11141c" />
+    <meta name="color-scheme" content="light dark" />
+    <meta id="meta-theme-color" name="theme-color" content="#17110E" />
     <link rel="canonical" href={canonicalUrl} />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
@@ -311,8 +312,12 @@ const websiteJsonLdJson = websiteJsonLd
       </header>
 
       <!-- 중앙 메인 영역 -->
-      <main id="main-content" class="relative z-[1] w-full flex-1">
-        <div class="w-full max-w-[1400px] mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-16">
+      <main id="main-content" class="relative z-[1] w-full flex-1 overflow-x-clip">
+        <div
+          class="pointer-events-none absolute top-0 right-0 w-[320px] sm:w-[440px] h-[200px] sm:h-[220px] halftone-corner"
+          aria-hidden="true"
+        ></div>
+        <div class="relative w-full max-w-[1400px] mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-16">
           <slot />
         </div>
       </main>

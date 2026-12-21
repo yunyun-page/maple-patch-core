@@ -1,6 +1,6 @@
 # 멮패치핵심 (`maple-patch-core`)
 
-메이플스토리 공식 패치노트(본섭·테섭·사후 수정 공지)를 **4-Tier 커뮤니티 가중치 루브릭**과 **10대 추출·판정 규칙**으로 구조화해, 장문 공지(수만 자)에서 핵심 변화를 10초 안에 스캔할 수 있도록 정리하는 브리핑 웹사이트입니다.
+메이플스토리 공식 패치노트(본섭·테섭·사후 수정 공지)를 **5-Tier 커뮤니티 가중치 루브릭**과 **10대 추출·판정 규칙**으로 구조화해, 장문 공지(수만 자)에서 핵심 변화를 10초 안에 스캔할 수 있도록 정리하는 브리핑 웹사이트입니다.
 
 ## 프로젝트 성격 & 설계 제약
 
@@ -10,7 +10,7 @@
   - **무로그인·정적 배포**: 사용자 계정이나 서버 DB 없이 정적 페이지와 `/version.json`만 제공합니다. 방문 통계는 Cloudflare Web Analytics(비식별)로 수집합니다.
   - **브라우저 즉시 실행**: 검색과 기본 중요도(`baseScore`) 랭킹은 외부 검색 엔진 없이 정적 JSON 데이터 위에서 클라이언트 순수 함수로 동작합니다(패치당 항목 수 수십 개 규모).
   - **UX 안정성**: 초기 로드 시 `baseScore` 랭킹을 반영하되, 사용자가 카드를 탐색·조작하는 중에는 레이아웃 점프가 발생하지 않아야 합니다.
-  - **LLM 출력 안전망**: LLM이 초기 분류·요약·`baseScore`를 생성하되, [patchScoring.ts](src/algorithms/patchScoring.ts)와 [validator.ts](src/pipeline/validator.ts)가 결정론적 가드레일로 최종 점수·카테고리·제약 조건을 정규화합니다.
+  - **LLM 출력 안전망**: LLM이 초기 분류·요약·`baseScore`를 생성(Pass 1 + Pass 2 보정)하되, [patchScoring.ts](src/algorithms/patchScoring.ts)와 [validator.ts](src/pipeline/validator.ts)가 스키마, 카테고리, 주의·제약 조건, BM 총비용 검산, 사후 수정 연결을 결정론적으로 정규화합니다.
 
 ## 주요 특징
 
@@ -28,7 +28,7 @@
 
 | 모듈 | 역할 | 핵심 규칙 / 수식 |
 | --- | --- | --- |
-| [patchScoring.ts](src/algorithms/patchScoring.ts) | 패치 분류·채점 정책 단일 설정 | 12개 카테고리 우선순위(`CATEGORY_PRIORITY_ORDER`), 4-Tier 중요도(`80~95` / `60~79` / `35~59` / `10~34`), 10개 추출 규칙(`EXTRACTION_RULES`), 오류수정 승격(`>= 75`, 확정/문맥 결합 이원화), 경제 너프(`>= 78`, 전 유저 파급 `>= 86`, 이벤트 종료 오탐 제외), 단일 직업 국소 상한(`<= 83`), `archive` 상한(`<= 34`) |
+| [patchScoring.ts](src/algorithms/patchScoring.ts) | 패치 분류·채점 정책 단일 설정 | 12개 카테고리 우선순위(`CATEGORY_PRIORITY_ORDER`), 5-Tier 중요도(`IMPORTANCE_TIERS`: `S 88~96` / `A 76~87` / `B 58~75` / `C 38~57` / `D 10~34`), 3축 교차 검증 기준(`SCORING_AXES`: Reach × Impact × Permanence) 및 경계 앵커(`BOUNDARY_ANCHORS`), 10개 추출 규칙(`EXTRACTION_RULES`), `archive` 단독 사용 규칙 |
 | [ranking.ts](src/algorithms/ranking.ts) | 노출 순위 계산 | `baseScore` 내림차순 정렬(동점 시 입력 순서 보존, 원본 배열 비변경) |
 | [search.ts](src/algorithms/search.ts) | 클라이언트 검색·랭킹 | 다중 토큰 AND 매칭, 필드 가중치(제목 `100` > 직업·스킬 `60` > 부제 `50` > 요약 `35` > 주의 `30` > 상세 `25` > 영향 `20` > 기타 `10`), 도메인 동의어 사전(`SEARCH_SYNONYMS`), 고정밀 어절 제한 초성 매칭(`CHOSEONG_ALIASES` + 연속/제한 부분수열), 다중 토큰 구문 보너스(제목 `+40`, 요약 `+15`) |
 | [revisions.ts](src/algorithms/revisions.ts) | 사후 수정 날짜·매칭 | 수정 괄호 우선 날짜 추출(한글·ISO·점·연도생략·문맥 검증 슬래시 + `HH:mm` 당일 정렬 + 미래 60일 상한), `added`/`modified` 추론, 조사 제거·동의어 확장·카테고리 교차 페널티 기반 Best-match 스코어링 |

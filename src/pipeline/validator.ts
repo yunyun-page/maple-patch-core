@@ -523,6 +523,8 @@ function preNormalizeRawPatch(raw: unknown, notes: string[]): unknown {
             } else {
               nextPi.job = jobText;
             }
+          } else if (nextPi.job !== undefined) {
+            delete nextPi.job;
           }
           if (typeof nextPi.reason === "string") {
             nextPi.reason = truncateWithNote(
