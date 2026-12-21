@@ -617,115 +617,80 @@ export function AxiosPatchFeed({
       <section
         className={
           showSplitPane
-            ? "shrink-0 py-2.5"
-            : "space-y-3 pb-5"
+            ? "shrink-0 pt-2.5 pb-2.5"
+            : "pb-3"
         }
       >
-        {showSplitPane ? (
-          <h1 className="sr-only">{patch.title}</h1>
-        ) : (
-          <>
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 text-xs">
-          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-y-1 sm:gap-x-2.5 tabular-nums ui-ink-muted">
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] text-[var(--badge-highlight-ink)] font-bold whitespace-nowrap">
-                <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-vivid)]" aria-hidden="true" />
-                v{patch.version} · {patch.server === "live" ? "LIVE" : "TEST"}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs ui-ink-sub">
-              <span className="whitespace-nowrap">적용일 {patch.publishedAt}</span>
-              {displayUpdatedAt !== patch.publishedAt && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="whitespace-nowrap">
-                    수정 반영 {displayUpdatedAt}
+        <div
+          className="masthead-collapsible"
+          data-collapsed={showSplitPane ? "true" : "false"}
+        >
+          <div className="masthead-collapsible-inner space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 text-xs">
+              <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-y-1 sm:gap-x-2.5 tabular-nums ui-ink-muted">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] text-[var(--badge-highlight-ink)] font-bold whitespace-nowrap">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-vivid)]" aria-hidden="true" />
+                    v{patch.version} · {patch.server === "live" ? "LIVE" : "TEST"}
                   </span>
-                </>
-              )}
-              {lifecycle && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span
-                    className={`font-bold whitespace-nowrap ${
-                      lifecycle.status === "active"
-                        ? "text-[var(--tone-positive)]"
-                        : lifecycle.status === "live_standing"
-                          ? "text-[var(--accent)]"
-                          : "ui-ink-muted"
-                    }`}
-                  >
-                    {lifecycle.badgeLabel}
-                  </span>
-                </>
-              )}
-            </div>
-          </div>
-          <div className="hidden sm:flex flex-wrap items-center justify-end gap-1.5">
-            {(patch.sourceNotices?.length
-              ? patch.sourceNotices
-              : patch.sourceUrl
-                ? [{ title: "공식 원문", url: patch.sourceUrl }]
-                : []
-            ).map((notice) => (
-              <a
-                key={notice.url}
-                href={notice.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--line)] bg-[var(--bg-surface)] hover:border-[var(--accent-vivid)] hover:text-[var(--accent)] text-xs font-medium ui-ink-sub shrink-0 transition-colors"
-                title={notice.title}
+                </div>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs ui-ink-sub">
+                  <span className="whitespace-nowrap">적용일 {patch.publishedAt}</span>
+                  {displayUpdatedAt !== patch.publishedAt && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="whitespace-nowrap">
+                        수정 반영 {displayUpdatedAt}
+                      </span>
+                    </>
+                  )}
+                  {lifecycle && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span
+                        className={`font-bold whitespace-nowrap ${
+                          lifecycle.status === "active"
+                            ? "text-[var(--tone-positive)]"
+                            : lifecycle.status === "live_standing"
+                              ? "text-[var(--accent)]"
+                              : "ui-ink-muted"
+                        }`}
+                      >
+                        {lifecycle.badgeLabel}
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+              <div
+                className="hidden sm:flex flex-wrap items-center justify-end gap-1.5"
+                inert={showSplitPane ? true : undefined}
               >
-                {notice.title} ↗
-              </a>
-            ))}
-          </div>
-        </div>
+                {(patch.sourceNotices?.length
+                  ? patch.sourceNotices
+                  : patch.sourceUrl
+                    ? [{ title: "공식 원문", url: patch.sourceUrl }]
+                    : []
+                ).map((notice) => (
+                  <a
+                    key={notice.url}
+                    href={notice.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--line)] bg-[var(--bg-surface)] hover:border-[var(--accent-vivid)] hover:text-[var(--accent)] text-xs font-medium ui-ink-sub shrink-0 transition-colors"
+                    title={notice.title}
+                  >
+                    {notice.title} ↗
+                  </a>
+                ))}
+              </div>
+            </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-[-0.02em] ui-ink leading-[1.3] ko-heading">
-            {patch.title}
-          </h1>
-          <div
-            className="hidden lg:inline-flex items-center rounded-lg border border-[var(--line)] bg-[var(--bg-inset-soft)] p-0.5 shrink-0"
-            role="group"
-            aria-label="보기 방식 전환"
-          >
-            <button
-              type="button"
-              aria-pressed={!showSplitPane}
-              onClick={handleCloseModal}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition-colors cursor-pointer ${
-                !showSplitPane
-                  ? "bg-[var(--bg-surface)] font-bold text-[var(--accent)] shadow-xs"
-                  : "font-medium ui-ink-sub hover:ui-ink"
-              }`}
-            >
-              <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>카드 그리드</span>
-            </button>
-            <button
-              type="button"
-              aria-pressed={showSplitPane}
-              onClick={() => {
-                if (showSplitPane) return;
-                if (slides[0]) {
-                  goToSlide(0);
-                }
-              }}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition-colors cursor-pointer ${
-                showSplitPane
-                  ? "bg-[var(--bg-surface)] font-bold text-[var(--accent)] shadow-xs"
-                  : "font-medium ui-ink-sub hover:ui-ink"
-              }`}
-            >
-              <PanelLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>분할 보기</span>
-            </button>
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-[-0.02em] ui-ink leading-[1.3] ko-heading">
+              {patch.title}
+            </h1>
           </div>
         </div>
-          </>
-        )}
 
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <CategoryFilterStrip
@@ -740,31 +705,43 @@ export function AxiosPatchFeed({
               resultCount={hasQuery ? visibleItems.length : null}
               inputRef={searchInputRef}
             />
-            {showSplitPane && (
-              <div
-                className="hidden lg:inline-flex items-center rounded-lg border border-[var(--line)] bg-[var(--bg-inset-soft)] p-0.5 shrink-0"
-                role="group"
-                aria-label="보기 방식 전환"
+            <div
+              className="hidden lg:inline-flex h-9 items-center rounded-lg border border-[var(--line)] bg-[var(--bg-inset-soft)] p-0.5 shrink-0"
+              role="group"
+              aria-label="보기 방식 전환"
+            >
+              <button
+                type="button"
+                aria-pressed={!showSplitPane}
+                onClick={handleCloseModal}
+                className={`inline-flex h-full items-center gap-1.5 px-2.5 rounded-md text-xs transition-colors cursor-pointer ${
+                  !showSplitPane
+                    ? "bg-[var(--bg-surface)] font-bold text-[var(--accent)] shadow-xs"
+                    : "font-medium ui-ink-sub hover:ui-ink"
+                }`}
               >
-                <button
-                  type="button"
-                  aria-pressed={false}
-                  onClick={handleCloseModal}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium ui-ink-sub hover:ui-ink transition-colors cursor-pointer"
-                >
-                  <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>카드 그리드</span>
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={true}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[var(--bg-surface)] text-xs font-bold text-[var(--accent)] shadow-xs cursor-pointer"
-                >
-                  <PanelLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>분할 보기</span>
-                </button>
-              </div>
-            )}
+                <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>카드 그리드</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={showSplitPane}
+                onClick={() => {
+                  if (showSplitPane) return;
+                  if (slides[0]) {
+                    goToSlide(0);
+                  }
+                }}
+                className={`inline-flex h-full items-center gap-1.5 px-2.5 rounded-md text-xs transition-colors cursor-pointer ${
+                  showSplitPane
+                    ? "bg-[var(--bg-surface)] font-bold text-[var(--accent)] shadow-xs"
+                    : "font-medium ui-ink-sub hover:ui-ink"
+                }`}
+              >
+                <PanelLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>분할 보기</span>
+              </button>
+            </div>
           </div>
         </div>
       </section>
@@ -773,7 +750,7 @@ export function AxiosPatchFeed({
           Otherwise: full-width Patch Overview + story grid; the mobile
           deck modal below remains the detail surface under `lg`. */}
       {isDesktopDetailOpen && currentSlide ? (
-        <div className="flex min-h-0 flex-1 pt-1">
+        <div className="view-surface-enter flex min-h-0 flex-1 pt-1">
           <aside
             aria-label="패치 항목 목록"
             className="relative flex w-[348px] shrink-0 min-h-0"
@@ -899,7 +876,7 @@ export function AxiosPatchFeed({
           </div>
         </div>
       ) : (
-        <>
+        <div className="view-surface-enter space-y-6">
           {/* Main Feed: Top full-width Patch Overview + 1–3 col uniform story grid */}
           {category === "all" && !hasQuery && (
             <PatchOverviewCard
@@ -954,7 +931,7 @@ export function AxiosPatchFeed({
               ))
             )}
           </section>
-        </>
+        </div>
       )}
 
       {/* Unified Directional 5-Slot Card Deck Modal (Overview + Detail Items).
