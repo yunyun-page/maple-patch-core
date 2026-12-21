@@ -6,6 +6,7 @@ import {
   personaWhoLabel,
   revisionKindLabel,
   revisionToneClass,
+  selectSlimPersonaBadge,
 } from "@/lib/labels";
 import type { ResolvedItemRevision } from "@/algorithms/revisions";
 import type { PatchItem } from "@/lib/schema";
@@ -52,8 +53,11 @@ export function AxiosStoryItem({
     item.warnings.length > 0;
 
   const damagePct = item.balance_analysis?.theoretical_damage_delta_pct ?? null;
-  const firstPersona = item.persona_impacts[0] ?? null;
-  const firstPersonaImp = firstPersona ? IMPACT_LABEL[firstPersona.impact] : null;
+  const slimPersona = selectSlimPersonaBadge(item.persona_impacts);
+  const primaryPersona = slimPersona.primary;
+  const primaryPersonaImp = primaryPersona
+    ? IMPACT_LABEL[primaryPersona.impact]
+    : null;
 
   return (
     <article
@@ -133,14 +137,27 @@ export function AxiosStoryItem({
         </div>
         {isSlim ? (
           <div className="flex max-w-[44%] shrink-0 items-center justify-end overflow-hidden">
-            {firstPersona && firstPersonaImp ? (
-              <span
-                className={`inline-flex min-w-0 max-w-full items-center rounded bg-[var(--pill-bg)] px-1.5 py-0.5 text-[11px] font-semibold ${firstPersonaImp.toneClass}`}
+            {primaryPersona && primaryPersonaImp ? (
+              <div
+                className="flex min-w-0 max-w-full items-center justify-end gap-1"
+                title={slimPersona.summaryText}
+                aria-label={slimPersona.summaryText}
               >
-                <span className="truncate">
-                  [{firstPersonaImp.label}] {personaWhoLabel(firstPersona)}
+                <span
+                  className={`inline-flex min-w-0 items-center rounded bg-[var(--pill-bg)] px-1.5 py-0.5 text-[11px] font-semibold ${primaryPersonaImp.toneClass}`}
+                >
+                  <span className="truncate">
+                    [{primaryPersonaImp.label}] {personaWhoLabel(primaryPersona)}
+                  </span>
                 </span>
-              </span>
+                {slimPersona.extraCount > 0 && (
+                  <span
+                    className={`inline-flex shrink-0 whitespace-nowrap items-center rounded bg-[var(--pill-bg)] px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ${slimPersona.overflowToneClass}`}
+                  >
+                    +{slimPersona.extraCount}
+                  </span>
+                )}
+              </div>
             ) : damagePct !== null ? (
               <span className="inline-flex shrink-0 whitespace-nowrap items-center rounded bg-[var(--pill-bg)] px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ui-ink">
                 이론 총딜 {damagePct > 0 ? "+" : ""}
