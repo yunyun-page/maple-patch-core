@@ -17,7 +17,6 @@
   --bg-inset-soft: rgba(255, 233, 196, 0.58);
   --bg-accent-soft: #FFE9C4;
   --rail-active-bg: #FFE9C4;
-  --rail-active-border: rgba(163, 45, 12, 0.24);
   --bg-elevated: #241A0C;
   --dock-bg: rgba(255, 244, 224, 0.92);
   --dock-border: #D7C3AE;
@@ -90,8 +89,7 @@
   --bg-inset: #1F1E1D;
   --bg-inset-soft: rgba(255, 255, 255, 0.035);
   --bg-accent-soft: rgba(239, 111, 38, 0.12);
-  --rail-active-bg: #222120;
-  --rail-active-border: rgba(255, 255, 255, 0.16);
+  --rail-active-bg: #22201E;
   --bg-elevated: #262423;
   --dock-bg: rgba(14, 14, 14, 0.92);
   --dock-border: rgba(255, 255, 255, 0.10);
@@ -764,13 +762,13 @@ body::-webkit-scrollbar,
   will-change: transform, opacity;
 }
 
-/* Left rail rounded inset rows (Linear / macOS style) */
+/* Left rail flat full-bleed rows */
 .rail-card {
   position: relative;
-  border-radius: 10px;
-  border: 1px solid transparent;
+  border-radius: 0;
+  border-bottom: 1px solid var(--line-inner);
   background: transparent;
-  transition: background-color 0.14s ease, border-color 0.14s ease;
+  transition: background-color 0.14s ease;
 }
 
 .rail-card:hover {
@@ -779,32 +777,24 @@ body::-webkit-scrollbar,
 
 .rail-card-active {
   position: relative;
-  border-radius: 10px;
-  border: 1px solid var(--rail-active-border);
+  border-radius: 0;
+  border-bottom: 1px solid var(--line);
   background: var(--rail-active-bg);
-  transition: background-color 0.14s ease, border-color 0.14s ease;
+  transition: background-color 0.14s ease;
 }
 
 #detail-rail-list .rail-card-active {
   position: sticky;
-  top: 4px;
+  top: 0;
   z-index: 2;
-  box-shadow:
-    0 -6px 0 4px var(--bg-canvas),
-    0 4px 12px -4px rgba(0, 0, 0, 0.10);
-}
-
-:root.dark #detail-rail-list .rail-card-active {
-  box-shadow:
-    0 -6px 0 4px var(--bg-canvas),
-    0 6px 16px -4px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 1px 0 var(--line);
 }
 
 .rail-pinned-header {
-  border-radius: 10px;
+  border-radius: 0;
   background: var(--bg-surface);
-  border: 1px solid var(--line);
-  transition: background-color 0.14s ease, border-color 0.14s ease;
+  border-bottom: 1px solid var(--line);
+  transition: background-color 0.14s ease;
 }
 
 .rail-pinned-header:hover {
@@ -813,7 +803,6 @@ body::-webkit-scrollbar,
 
 .rail-pinned-header.rail-card-active {
   background: var(--rail-active-bg);
-  border-color: var(--rail-active-border);
 }
 
 /* Center 1px vertical divider with matching 32px bottom fadeout */
@@ -958,8 +947,7 @@ body::-webkit-scrollbar,
   .axios-article,
   .ui-surface-strong,
   .ui-toast-card,
-  .modal-shell,
-  .rail-pinned-header {
+  .modal-shell {
     border: 1px solid CanvasText;
   }
 

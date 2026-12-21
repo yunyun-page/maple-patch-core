@@ -88,7 +88,7 @@ export function AxiosStoryItem({
       }
       className={
         isSlim
-          ? `group relative flex min-h-[68px] w-full cursor-pointer flex-col justify-between overflow-hidden px-3 py-2.5 text-left ${
+          ? `group relative flex min-h-[68px] w-full cursor-pointer flex-col justify-between overflow-hidden rounded-none pl-3 pr-4 py-2.5 text-left ${
               isFocused ? "rail-card-active" : "rail-card"
             }`
           : "axios-article group flex flex-col justify-between min-h-[320px] h-full rounded-2xl p-5 sm:p-6 cursor-pointer text-left"
