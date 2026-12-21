@@ -81,7 +81,7 @@ const websiteJsonLdJson = websiteJsonLd
     <meta name="description" content={description} />
     {noindex && <meta name="robots" content="noindex, follow" />}
     <meta name="color-scheme" content="light dark" />
-    <meta id="meta-theme-color" name="theme-color" content="#17110E" />
+    <meta id="meta-theme-color" name="theme-color" content="#0E0E0E" />
     <link rel="canonical" href={canonicalUrl} />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
@@ -127,7 +127,7 @@ const websiteJsonLdJson = websiteJsonLd
             document.documentElement.classList.remove("dark");
           }
           var tc = document.getElementById("meta-theme-color");
-          if (tc) tc.setAttribute("content", isDark ? "#17110E" : "#FFF4E0");
+          if (tc) tc.setAttribute("content", isDark ? "#0E0E0E" : "#FFF4E0");
         } catch (e) {}
       })();
     </script>

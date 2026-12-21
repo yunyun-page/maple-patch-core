@@ -628,7 +628,7 @@ export function AxiosPatchFeed({
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 text-xs">
           <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-y-1 sm:gap-x-2.5 tabular-nums ui-ink-muted">
             <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[var(--accent-sun)] text-[var(--accent-sun-ink)] font-bold whitespace-nowrap">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] text-[var(--badge-highlight-ink)] font-bold whitespace-nowrap">
                 <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-vivid)]" aria-hidden="true" />
                 v{patch.version} · {patch.server === "live" ? "LIVE" : "TEST"}
               </span>
@@ -800,7 +800,7 @@ export function AxiosPatchFeed({
                   }`}
                 >
                   <div className="flex h-5 shrink-0 items-center justify-between gap-2">
-                    <span className="inline-flex shrink-0 whitespace-nowrap items-center px-2 py-0.5 rounded bg-[var(--accent-sun)] text-[11px] font-bold tracking-[-0.01em] text-[var(--accent-sun-ink)]">
+                    <span className="inline-flex shrink-0 whitespace-nowrap items-center px-2 py-0.5 rounded border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] text-[11px] font-bold tracking-[-0.01em] text-[var(--badge-highlight-ink)]">
                       패치 전체 요약
                     </span>
                     <span className="shrink-0 text-[11px] tabular-nums ui-ink-muted">

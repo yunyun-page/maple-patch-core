@@ -137,7 +137,7 @@ export function AxiosStoryItem({
         {isSlim ? (
           <div className="flex max-w-[46%] shrink-0 items-center justify-end overflow-hidden">
             {damagePct !== null ? (
-              <span className="inline-flex shrink-0 whitespace-nowrap items-center rounded bg-[var(--accent-sun)] px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-[var(--accent-sun-ink)]">
+              <span className="inline-flex shrink-0 whitespace-nowrap items-center rounded border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-[var(--badge-highlight-ink)]">
                 {damagePct > 0 ? "+" : ""}
                 {damagePct}%
               </span>
@@ -150,7 +150,7 @@ export function AxiosStoryItem({
                 </span>
               </span>
             ) : item.bm_cost_breakdown ? (
-              <span className="inline-flex shrink-0 whitespace-nowrap items-center rounded bg-[var(--accent-sun)] px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-[var(--accent-sun-ink)]">
+              <span className="inline-flex shrink-0 whitespace-nowrap items-center rounded border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-[var(--badge-highlight-ink)]">
                 {formatKrw(item.bm_cost_breakdown.max_milestone_total)}
               </span>
             ) : item.subtitle ? (
@@ -217,7 +217,7 @@ export function AxiosStoryItem({
             {item.balance_analysis && (
               <>
                 {item.balance_analysis.theoretical_damage_delta_pct !== null && (
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[var(--accent-sun)] text-xs font-bold tabular-nums text-[var(--accent-sun-ink)]">
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-md border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] text-xs font-bold tabular-nums text-[var(--badge-highlight-ink)]">
                     이론 총딜{" "}
                     {item.balance_analysis.theoretical_damage_delta_pct > 0
                       ? "+"
@@ -235,7 +235,7 @@ export function AxiosStoryItem({
 
             {item.bm_cost_breakdown ? (
               <>
-                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[var(--accent-sun)] text-xs font-bold tabular-nums text-[var(--accent-sun-ink)]">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] text-xs font-bold tabular-nums text-[var(--badge-highlight-ink)]">
                   총 {formatKrw(item.bm_cost_breakdown.max_milestone_total)}
                 </span>
                 <span className={`${CHIP_CLASS} tabular-nums ui-ink-sub`}>
