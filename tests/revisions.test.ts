@@ -206,4 +206,22 @@ describe("revisions helper", () => {
     expect(findMatchingDiffForItem(cosmeticItem, [eventDiff])).toBeNull();
     expect(findMatchingDiffForItem(eventItem, [eventDiff])).toEqual(eventDiff);
   });
+
+  it("handles Object.prototype property names in diff_from_prev summaries safely", () => {
+    const patchWithProtoSummaries: PatchSummary = {
+      ...SAMPLE_PATCH,
+      diff_from_prev: [
+        {
+          categories: ["bugfix_impact"],
+          summary: "12/3(목) constructor __proto__ toString hasOwnProperty 오류 수정",
+          detail: "prototype 관련 내부 예외 처리",
+          severity: "minor",
+        },
+      ],
+    };
+
+    expect(() => resolveItemRevisionMap(patchWithProtoSummaries)).not.toThrow();
+    const map = resolveItemRevisionMap(patchWithProtoSummaries);
+    expect(map.size).toBe(0);
+  });
 });
