@@ -527,7 +527,8 @@
   }
 
   .axios-article:hover {
-    border-color: var(--line-strong);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent), 0 0 26px -6px var(--accent-glow);
   }
 }
 

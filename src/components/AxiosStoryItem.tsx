@@ -1,3 +1,4 @@
+import { memo } from "react";
 import {
   CATEGORY_LABEL,
   IMPACT_LABEL,
@@ -14,8 +15,7 @@ interface AxiosStoryItemProps {
   item: PatchItem;
   revision?: ResolvedItemRevision | null;
   isFocused: boolean;
-  onHoverChange: (hovered: boolean) => void;
-  onOpenDetail: () => void;
+  onOpenDetail: (id: string) => void;
   onRegisterElement?: (id: string, el: HTMLElement | null) => void;
   /** "full" = feed grid card, "slim" = desktop master-detail side list row */
   variant?: "full" | "slim";
@@ -24,11 +24,10 @@ interface AxiosStoryItemProps {
 const BADGE_CLASS =
   "inline-flex items-center px-2 py-0.5 rounded-md bg-[var(--pill-bg)] text-xs";
 
-export function AxiosStoryItem({
+export const AxiosStoryItem = memo(function AxiosStoryItem({
   item,
   revision,
   isFocused,
-  onHoverChange,
   onOpenDetail,
   onRegisterElement,
   variant = "full",
@@ -62,20 +61,14 @@ export function AxiosStoryItem({
       }}
       id={isSlim ? `item-slim-${item.id}` : `item-${item.id}`}
       data-focused={isFocused ? "true" : "false"}
-      onPointerEnter={(e) => {
-        if (e.pointerType === "mouse") onHoverChange(true);
-      }}
-      onPointerLeave={(e) => {
-        if (e.pointerType === "mouse") onHoverChange(false);
-      }}
       onClick={(e) => {
         e.currentTarget.blur();
-        onOpenDetail();
+        onOpenDetail(item.id);
       }}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          onOpenDetail();
+          onOpenDetail(item.id);
         }
       }}
       role="button"
@@ -296,4 +289,4 @@ export function AxiosStoryItem({
       )}
     </article>
   );
-}
+});
