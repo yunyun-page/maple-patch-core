@@ -112,24 +112,7 @@ const websiteJsonLdJson = websiteJsonLd
       rel="stylesheet"
       href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"
     />
-    <script is:inline>
-      (function () {
-        try {
-          var raw = localStorage.getItem("maple_patch_theme_mode_v1");
-          var mode = raw === "dark" || raw === "light" ? raw : "system";
-          var isDark =
-            mode === "dark" ||
-            (mode === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
-          if (isDark) {
-            document.documentElement.classList.add("dark");
-          } else {
-            document.documentElement.classList.remove("dark");
-          }
-          var tc = document.getElementById("meta-theme-color");
-          if (tc) tc.setAttribute("content", isDark ? "#11141c" : "#f7f5f2");
-        } catch (e) {}
-      })();
-    </script>
+    <script is:inline src="/theme-init.js"></script>
   </head>
   <body class="font-sans antialiased min-h-screen overflow-x-clip transition-colors duration-300 selection:bg-[var(--accent)]/30">
     <a

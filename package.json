@@ -5,10 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "astro dev",
-    "build": "astro build",
+    "build": "astro build && tsx scripts/sync-csp.ts",
     "check": "astro check",
     "preview": "wrangler dev",
-    "deploy": "astro build && wrangler deploy",
+    "deploy": "npm run build && wrangler deploy",
     "ingest": "tsx scripts/ingest.ts",
     "rescore": "tsx scripts/rescore.ts",
     "rebuild-index": "tsx scripts/rebuild-index.ts",
