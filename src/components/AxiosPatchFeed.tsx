@@ -1,3 +1,4 @@
+import { LayoutGrid, PanelLeft } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LG_MEDIA_QUERY, useMediaQuery } from "@/hooks/useMediaQuery";
 import { rankPatchItems } from "@/algorithms/ranking";
@@ -618,17 +619,15 @@ export function AxiosPatchFeed({
           <h1 className="sr-only">{patch.title}</h1>
         ) : (
           <>
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-3 text-xs">
-          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-y-1 sm:gap-x-2 tabular-nums ui-ink-muted">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 text-xs">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-y-1 sm:gap-x-2.5 tabular-nums ui-ink-muted">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[var(--accent)] font-semibold whitespace-nowrap">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[var(--accent-sun)] text-[var(--accent-sun-ink)] font-bold whitespace-nowrap">
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-vivid)]" aria-hidden="true" />
                 v{patch.version} · {patch.server === "live" ? "LIVE" : "TEST"}
               </span>
             </div>
-            <span className="hidden sm:inline" aria-hidden="true">
-              /
-            </span>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs ui-ink-sub">
               <span className="whitespace-nowrap">적용일 {patch.publishedAt}</span>
               {displayUpdatedAt !== patch.publishedAt && (
                 <>
@@ -638,9 +637,25 @@ export function AxiosPatchFeed({
                   </span>
                 </>
               )}
+              {lifecycle && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span
+                    className={`font-bold whitespace-nowrap ${
+                      lifecycle.status === "active"
+                        ? "text-[var(--tone-positive)]"
+                        : lifecycle.status === "live_standing"
+                          ? "text-[var(--accent)]"
+                          : "ui-ink-muted"
+                    }`}
+                  >
+                    {lifecycle.badgeLabel}
+                  </span>
+                </>
+              )}
             </div>
           </div>
-          <div className="hidden sm:flex flex-wrap justify-end gap-x-2 gap-y-1">
+          <div className="hidden sm:flex flex-wrap items-center justify-end gap-1.5">
             {(patch.sourceNotices?.length
               ? patch.sourceNotices
               : patch.sourceUrl
@@ -652,7 +667,7 @@ export function AxiosPatchFeed({
                 href={notice.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="footer-ghost-btn text-xs font-medium shrink-0"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--line)] bg-[var(--bg-surface)] hover:border-[var(--accent-vivid)] hover:text-[var(--accent)] text-xs font-medium ui-ink-sub shrink-0 transition-colors"
                 title={notice.title}
               >
                 {notice.title} ↗
@@ -661,9 +676,48 @@ export function AxiosPatchFeed({
           </div>
         </div>
 
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-[-0.02em] ui-ink leading-[1.3] ko-heading">
-          {patch.title}
-        </h1>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-[-0.02em] ui-ink leading-[1.3] ko-heading">
+            {patch.title}
+          </h1>
+          <div
+            className="hidden lg:inline-flex items-center rounded-lg border border-[var(--line)] bg-[var(--bg-inset-soft)] p-0.5 shrink-0"
+            role="group"
+            aria-label="보기 방식 전환"
+          >
+            <button
+              type="button"
+              aria-pressed={!showSplitPane}
+              onClick={handleCloseModal}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition-colors cursor-pointer ${
+                !showSplitPane
+                  ? "bg-[var(--bg-surface)] font-bold text-[var(--accent)] shadow-xs"
+                  : "font-medium ui-ink-sub hover:ui-ink"
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>카드 그리드</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={showSplitPane}
+              onClick={() => {
+                if (showSplitPane) return;
+                if (slides[0]) {
+                  goToSlide(0);
+                }
+              }}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition-colors cursor-pointer ${
+                showSplitPane
+                  ? "bg-[var(--bg-surface)] font-bold text-[var(--accent)] shadow-xs"
+                  : "font-medium ui-ink-sub hover:ui-ink"
+              }`}
+            >
+              <PanelLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>분할 보기</span>
+            </button>
+          </div>
+        </div>
           </>
         )}
 
@@ -673,13 +727,38 @@ export function AxiosPatchFeed({
             counts={categoryCounts}
             onCategoryChange={handleCategoryChange}
           />
-          <div className="ml-auto w-full sm:w-auto">
+          <div className="ml-auto flex w-full sm:w-auto items-center gap-2">
             <PatchSearchInput
               value={query}
               onChange={handleQueryChange}
               resultCount={hasQuery ? visibleItems.length : null}
               inputRef={searchInputRef}
             />
+            {showSplitPane && (
+              <div
+                className="hidden lg:inline-flex items-center rounded-lg border border-[var(--line)] bg-[var(--bg-inset-soft)] p-0.5 shrink-0"
+                role="group"
+                aria-label="보기 방식 전환"
+              >
+                <button
+                  type="button"
+                  aria-pressed={false}
+                  onClick={handleCloseModal}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium ui-ink-sub hover:ui-ink transition-colors cursor-pointer"
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>카드 그리드</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={true}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[var(--bg-surface)] text-xs font-bold text-[var(--accent)] shadow-xs cursor-pointer"
+                >
+                  <PanelLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>분할 보기</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </section>
@@ -715,7 +794,7 @@ export function AxiosPatchFeed({
                   }`}
                 >
                   <div className="flex h-5 shrink-0 items-center justify-between gap-2">
-                    <span className="inline-flex shrink-0 whitespace-nowrap items-center px-2 py-0.5 rounded bg-[var(--pill-bg)] text-[11px] font-semibold tracking-[-0.01em] text-[var(--pill-ink)]">
+                    <span className="inline-flex shrink-0 whitespace-nowrap items-center px-2 py-0.5 rounded bg-[var(--accent-sun)] text-[11px] font-bold tracking-[-0.01em] text-[var(--accent-sun-ink)]">
                       패치 전체 요약
                     </span>
                     <span className="shrink-0 text-[11px] tabular-nums ui-ink-muted">

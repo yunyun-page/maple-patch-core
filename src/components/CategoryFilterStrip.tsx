@@ -22,7 +22,7 @@ export function CategoryFilterStrip({
   return (
     <nav
       aria-label="카테고리 필터"
-      className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1"
+      className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-0.5"
     >
       {visibleCategories.map((c) => {
         const active = category === c.id;
@@ -33,11 +33,13 @@ export function CategoryFilterStrip({
             data-active={active ? "true" : "false"}
             aria-pressed={active}
             onClick={() => onCategoryChange(c.id)}
-            className="obs-trigger-btn inline-flex flex-col items-center gap-1 text-xs sm:text-[13px] font-semibold tracking-tight whitespace-nowrap cursor-pointer"
+            className={`obs-trigger-btn inline-flex flex-col items-center gap-1.5 text-xs sm:text-[13px] tracking-tight whitespace-nowrap cursor-pointer ${
+              active ? "font-bold" : "font-semibold"
+            }`}
           >
             <span className="inline-flex items-baseline gap-1 leading-none">
               <span>{c.label}</span>
-              <span className="text-[11px] font-medium tabular-nums opacity-65">
+              <span className="text-[11px] font-medium tabular-nums opacity-80">
                 {counts[c.id] ?? 0}
               </span>
             </span>
@@ -51,11 +53,13 @@ export function CategoryFilterStrip({
           data-active={category === "revised" ? "true" : "false"}
           aria-pressed={category === "revised"}
           onClick={() => onCategoryChange("revised")}
-          className="obs-trigger-btn inline-flex flex-col items-center gap-1 text-xs sm:text-[13px] font-semibold tracking-tight whitespace-nowrap cursor-pointer"
+          className={`obs-trigger-btn inline-flex flex-col items-center gap-1.5 text-xs sm:text-[13px] tracking-tight whitespace-nowrap cursor-pointer ${
+            category === "revised" ? "font-bold" : "font-semibold"
+          }`}
         >
           <span className="inline-flex items-baseline gap-1 leading-none">
             <span>사후 수정</span>
-            <span className="text-[11px] font-medium tabular-nums opacity-65">
+            <span className="text-[11px] font-medium tabular-nums opacity-80">
               {revisedCount}
             </span>
           </span>
