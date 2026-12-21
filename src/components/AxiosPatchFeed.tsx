@@ -13,6 +13,16 @@ import {
 import type { PatchLifecycleInfo } from "@/lib/patchCycle";
 import { CATEGORY_FILTER_ORDER } from "@/lib/labels";
 import {
+  DEFAULT_PLAYER_PROFILE_STATE,
+  EMPTY_PLAYER_PROFILE,
+  clearPlayerProfileState,
+  hasActiveProfile,
+  loadPlayerProfileState,
+  savePlayerProfileState,
+  type PlayerProfile,
+  type StoredPlayerProfileState,
+} from "@/lib/playerProfile";
+import {
   BEFORE_UPDATE_RELOAD_EVENT,
   consumeFeedViewState,
   saveFeedViewState,
@@ -26,6 +36,7 @@ import {
 } from "./CategoryFilterStrip";
 import { PatchOverviewCard } from "./PatchOverviewCard";
 import { PatchSearchInput } from "./PatchSearchInput";
+import { PlayerProfileBar } from "./PlayerProfileBar";
 import { ModalDialogShell, type ModalSlideData } from "./ModalDialogShell";
 import { buildPatchDetailSlide } from "./PatchDetailModal";
 import { buildPatchOverviewSlide } from "./PatchOverviewModal";
@@ -51,6 +62,9 @@ export function AxiosPatchFeed({
   const [hoveredItemId, setHoveredItemId] = useState<string | null>(null);
   const [expandedItemId, setExpandedItemId] = useState<string | null>(null);
   const [overviewOpen, setOverviewOpen] = useState(false);
+  const [profileState, setProfileState] = useState<StoredPlayerProfileState>(
+    DEFAULT_PLAYER_PROFILE_STATE,
+  );
   const isDesktop = useMediaQuery(LG_MEDIA_QUERY);
 
   const detailScrollRef = useRef<HTMLDivElement>(null);
@@ -86,7 +100,54 @@ export function AxiosPatchFeed({
   const activeItemId =
     expandedItemId ?? (overviewOpen ? "__overview__" : hoveredItemId);
 
-  const sortedAll = useMemo(() => rankPatchItems(patch.items), [patch.items]);
+  // SSR-safe hydration of saved localStorage player profile.
+  useEffect(() => {
+    const loaded = loadPlayerProfileState();
+    if (hasActiveProfile(loaded.profile)) {
+      setProfileState(loaded);
+    }
+  }, []);
+
+  const handleProfileChange = useCallback((nextProfile: PlayerProfile) => {
+    const nextState: StoredPlayerProfileState = {
+      profile: nextProfile,
+      enabled: true,
+    };
+    setProfileState(nextState);
+    savePlayerProfileState(nextState);
+  }, []);
+
+  const handleToggleProfileRanking = useCallback(() => {
+    setProfileState((prev) => {
+      const nextState: StoredPlayerProfileState = {
+        ...prev,
+        enabled: !prev.enabled,
+      };
+      savePlayerProfileState(nextState);
+      return nextState;
+    });
+  }, []);
+
+  const handleResetProfile = useCallback(() => {
+    setProfileState({
+      profile: { ...EMPTY_PLAYER_PROFILE, playStyles: [] },
+      enabled: true,
+    });
+    clearPlayerProfileState();
+  }, []);
+
+  const activeProfile = useMemo(
+    () =>
+      profileState.enabled && hasActiveProfile(profileState.profile)
+        ? profileState.profile
+        : null,
+    [profileState],
+  );
+
+  const sortedAll = useMemo(
+    () => rankPatchItems(patch.items, activeProfile),
+    [patch.items, activeProfile],
+  );
 
   const itemMap = useMemo(
     () => new Map(sortedAll.map((item) => [item.id, item])),
@@ -323,10 +384,23 @@ export function AxiosPatchFeed({
       }
       const item = itemMap.get(slide.id);
       return item
-        ? buildPatchDetailSlide(item, revisionMap.get(item.id) ?? null)
+        ? buildPatchDetailSlide(
+            item,
+            revisionMap.get(item.id) ?? null,
+            activeProfile,
+          )
         : null;
     },
-    [slides, patch, sortedAll, handleSelectFromOverview, itemMap, revisionMap, lifecycle],
+    [
+      slides,
+      patch,
+      sortedAll,
+      handleSelectFromOverview,
+      itemMap,
+      revisionMap,
+      lifecycle,
+      activeProfile,
+    ],
   );
 
   const currentSlide = useMemo(
@@ -688,6 +762,15 @@ export function AxiosPatchFeed({
             />
           </div>
         </div>
+
+        <PlayerProfileBar
+          profile={profileState.profile}
+          enabled={profileState.enabled}
+          compact={showSplitPane}
+          onChangeProfile={handleProfileChange}
+          onToggleEnabled={handleToggleProfileRanking}
+          onReset={handleResetProfile}
+        />
       </section>
 
       {/* Desktop (lg+) selected: Master-Detail split pane.
@@ -758,6 +841,7 @@ export function AxiosPatchFeed({
                         variant="slim"
                         item={slimItem}
                         revision={revisionMap.get(slimItem.id) ?? null}
+                        activeProfile={activeProfile}
                         isFocused={expandedItemId === slimItem.id}
                         onHoverChange={(hovered) => {
                           setHoveredItemId(hovered ? slimItem.id : null);
@@ -854,6 +938,7 @@ export function AxiosPatchFeed({
                   key={item.id}
                   item={item}
                   revision={revisionMap.get(item.id) ?? null}
+                  activeProfile={activeProfile}
                   isFocused={activeItemId === item.id}
                   onHoverChange={(hovered) => {
                     setHoveredItemId(hovered ? item.id : null);

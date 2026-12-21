@@ -7,12 +7,15 @@ import {
   revisionKindLabel,
   revisionToneClass,
 } from "@/lib/labels";
+import { orderPersonaImpactsForProfile } from "@/algorithms/ranking";
 import type { ResolvedItemRevision } from "@/algorithms/revisions";
+import type { PlayerProfile } from "@/lib/playerProfile";
 import type { PatchItem } from "@/lib/schema";
 
 interface AxiosStoryItemProps {
   item: PatchItem;
   revision?: ResolvedItemRevision | null;
+  activeProfile?: PlayerProfile | null;
   isFocused: boolean;
   onHoverChange: (hovered: boolean) => void;
   onOpenDetail: () => void;
@@ -27,6 +30,7 @@ const BADGE_CLASS =
 export function AxiosStoryItem({
   item,
   revision,
+  activeProfile = null,
   isFocused,
   onHoverChange,
   onOpenDetail,
@@ -52,7 +56,12 @@ export function AxiosStoryItem({
     item.warnings.length > 0;
 
   const damagePct = item.balance_analysis?.theoretical_damage_delta_pct ?? null;
-  const firstPersona = item.persona_impacts[0] ?? null;
+  const orderedPersonas = orderPersonaImpactsForProfile(
+    item.persona_impacts,
+    activeProfile,
+  );
+  const firstPersonaEntry = orderedPersonas[0] ?? null;
+  const firstPersona = firstPersonaEntry?.impact ?? null;
   const firstPersonaImp = firstPersona ? IMPACT_LABEL[firstPersona.impact] : null;
 
   return (
@@ -135,7 +144,9 @@ export function AxiosStoryItem({
           <div className="flex max-w-[44%] shrink-0 items-center justify-end overflow-hidden">
             {firstPersona && firstPersonaImp ? (
               <span
-                className={`inline-flex min-w-0 max-w-full items-center rounded bg-[var(--pill-bg)] px-1.5 py-0.5 text-[11px] font-semibold ${firstPersonaImp.toneClass}`}
+                className={`inline-flex min-w-0 max-w-full items-center rounded bg-[var(--pill-bg)] px-1.5 py-0.5 text-[11px] font-semibold ${firstPersonaImp.toneClass} ${
+                  firstPersonaEntry?.matched ? "ring-1 ring-[var(--accent)]/45" : ""
+                }`}
               >
                 <span className="truncate">
                   [{firstPersonaImp.label}] {personaWhoLabel(firstPersona)}
@@ -262,13 +273,16 @@ export function AxiosStoryItem({
             )
           )}
 
-          {item.persona_impacts.map((pi, idx) => {
+          {orderedPersonas.map(({ impact: pi, matched }, idx) => {
             const imp = IMPACT_LABEL[pi.impact];
             const who = personaWhoLabel(pi);
             return (
               <span
                 key={idx}
-                className={`${BADGE_CLASS} min-w-[3.25rem] max-w-full font-semibold ${imp.toneClass}`}
+                data-persona-matched={matched ? "true" : undefined}
+                className={`${BADGE_CLASS} min-w-[3.25rem] max-w-full font-semibold ${imp.toneClass} ${
+                  matched ? "ring-1 ring-[var(--accent)]/45" : ""
+                }`}
               >
                 <span className="min-w-0 truncate">
                   [{imp.label}] <span className="ui-ink">{who}</span>

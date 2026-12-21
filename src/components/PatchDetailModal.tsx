@@ -7,14 +7,21 @@ import {
   revisionKindLabel,
   revisionToneClass,
 } from "@/lib/labels";
+import { orderPersonaImpactsForProfile } from "@/algorithms/ranking";
 import type { ResolvedItemRevision } from "@/algorithms/revisions";
+import type { PlayerProfile } from "@/lib/playerProfile";
 import type { PatchItem } from "@/lib/schema";
 import type { ModalSlideData } from "./ModalDialogShell";
 
 export function buildPatchDetailSlide(
   item: PatchItem,
   revision?: ResolvedItemRevision | null,
+  activeProfile?: PlayerProfile | null,
 ): ModalSlideData {
+  const orderedPersonas = orderPersonaImpactsForProfile(
+    item.persona_impacts,
+    activeProfile,
+  );
   const effectiveRevision =
     revision ??
     (item.diff_from_prev
@@ -220,18 +227,19 @@ export function buildPatchDetailSlide(
           {hasRightGroup && (
             <div className="min-w-0 space-y-6">
       {/* Persona Impacts */}
-      {item.persona_impacts.length > 0 && (
+      {orderedPersonas.length > 0 && (
         <section className="border-t ui-divider pt-6 space-y-3">
           <h3 className="text-[0.8125rem] font-bold tracking-[-0.01em] ui-ink-muted">
             대상별 영향
           </h3>
           <ul className="divide-y divide-[var(--line-inner)]">
-            {item.persona_impacts.map((pi, idx) => {
+            {orderedPersonas.map(({ impact: pi, matched }, idx) => {
               const imp = IMPACT_LABEL[pi.impact];
               const who = personaWhoLabel(pi);
               return (
                 <li
                   key={idx}
+                  data-persona-matched={matched ? "true" : undefined}
                   className="py-3 first:pt-0 last:pb-0 space-y-1"
                 >
                   <div className="flex flex-wrap items-center gap-2">
@@ -243,6 +251,11 @@ export function buildPatchDetailSlide(
                     <strong className="text-[0.9375rem] font-semibold ui-ink">
                       {who}
                     </strong>
+                    {matched && (
+                      <span className="inline-flex items-center rounded-md bg-[var(--pill-active-bg)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--pill-active-ink)]">
+                        내 프로필
+                      </span>
+                    )}
                   </div>
                   <p className="text-[0.9375rem] leading-[1.65] ui-ink-sub ko-wrap">
                     {pi.reason}
