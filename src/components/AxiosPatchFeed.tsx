@@ -618,7 +618,7 @@ export function AxiosPatchFeed({
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 text-xs">
           <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-y-1 sm:gap-x-2.5 tabular-nums ui-ink-muted">
             <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[var(--accent-sun)] text-[var(--accent-sun-ink)] font-bold whitespace-nowrap">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] text-[var(--badge-highlight-ink)] font-bold whitespace-nowrap">
                 <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-vivid)]" aria-hidden="true" />
                 v{patch.version} · {patch.server === "live" ? "LIVE" : "TEST"}
               </span>
@@ -768,15 +768,6 @@ export function AxiosPatchFeed({
             aria-label="패치 항목 목록"
             className="relative flex w-[348px] shrink-0 min-h-0"
           >
-            <div className="pointer-events-auto absolute -left-3 top-0 bottom-0 flex w-3">
-              <RailScrollSlider
-                scrollRef={railScrollRef}
-                resetKey={slides.length}
-                ariaLabel="패치 항목 목록 스크롤"
-                controlsId="detail-rail-list"
-                className="rail-slider-edge-right"
-              />
-            </div>
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               {slides[0]?.type === "overview" && (
                 <button
@@ -786,50 +777,69 @@ export function AxiosPatchFeed({
                   aria-current={overviewOpen || undefined}
                   onClick={() => goToSlide(0)}
                   className={`group relative flex h-[66px] w-full shrink-0 cursor-pointer flex-col justify-between overflow-hidden rounded-none pl-3 pr-4 py-2.5 text-left rail-pinned-header ${
-                    overviewOpen ? "rail-card-active" : "rail-card"
+                    overviewOpen ? "rail-card-active" : ""
                   }`}
                 >
                   <div className="flex h-5 shrink-0 items-center justify-between gap-2">
-                    <span className="inline-flex shrink-0 whitespace-nowrap items-center px-2 py-0.5 rounded bg-[var(--accent-sun)] text-[11px] font-bold tracking-[-0.01em] text-[var(--accent-sun-ink)]">
-                      패치 전체 요약
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      {overviewOpen && (
+                        <span
+                          className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent-vivid)]"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="inline-flex shrink-0 whitespace-nowrap items-center px-2 py-0.5 rounded border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] text-[11px] font-bold tracking-[-0.01em] text-[var(--badge-highlight-ink)]">
+                        패치 전체 요약
+                      </span>
                     </span>
                     <span className="shrink-0 text-[11px] tabular-nums ui-ink-muted">
                       v{patch.version} · {sortedAll.length}개
                     </span>
                   </div>
                   <span
-                    className={`mt-1.5 block truncate text-[0.9375rem] font-semibold leading-[1.35] tracking-[-0.02em] ${
+                    className={`mt-1.5 block truncate text-[0.9375rem] leading-[1.35] tracking-[-0.02em] ${
                       overviewOpen
-                        ? "ui-ink"
-                        : "ui-ink-sub group-hover:ui-ink"
+                        ? "ui-ink font-bold"
+                        : "ui-ink-sub font-semibold group-hover:ui-ink"
                     }`}
                   >
                     {patch.title}
                   </span>
                 </button>
               )}
-              <div
-                id="detail-rail-list"
-                ref={railScrollRef}
-                className="rail-list-fade modal-scroll-hidden min-h-0 flex-1 overflow-y-auto overscroll-contain [scroll-behavior:auto]"
-              >
-                <div className="pb-12">
-                  {slides.map((slide) => {
-                    if (slide.type === "overview") return null;
-                    const slimItem = itemMap.get(slide.id);
-                    if (!slimItem) return null;
-                    return (
-                      <AxiosStoryItem
-                        key={slimItem.id}
-                        variant="slim"
-                        item={slimItem}
-                        revision={revisionMap.get(slimItem.id) ?? null}
-                        isFocused={expandedItemId === slimItem.id}
-                        onOpenDetail={handleOpenItem}
-                        onRegisterElement={registerSlimElement}
-                      />
-                    );
-                  })}
+              <div className="relative flex min-h-0 flex-1">
+                <div className="pointer-events-auto absolute -left-3 top-0 bottom-0 flex w-3">
+                  <RailScrollSlider
+                    scrollRef={railScrollRef}
+                    resetKey={slides.length}
+                    ariaLabel="패치 항목 목록 스크롤"
+                    controlsId="detail-rail-list"
+                    className="rail-slider-edge-right"
+                  />
+                </div>
+                <div
+                  id="detail-rail-list"
+                  ref={railScrollRef}
+                  className="rail-list-fade modal-scroll-hidden min-h-0 flex-1 overflow-y-auto overscroll-contain [scroll-behavior:auto]"
+                >
+                  <div className="pb-12">
+                    {slides.map((slide) => {
+                      if (slide.type === "overview") return null;
+                      const slimItem = itemMap.get(slide.id);
+                      if (!slimItem) return null;
+                      return (
+                        <AxiosStoryItem
+                          key={slimItem.id}
+                          variant="slim"
+                          item={slimItem}
+                          revision={revisionMap.get(slimItem.id) ?? null}
+                          isFocused={expandedItemId === slimItem.id}
+                          onOpenDetail={handleOpenItem}
+                          onRegisterElement={registerSlimElement}
+                        />
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             </div>
