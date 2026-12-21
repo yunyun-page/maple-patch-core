@@ -88,7 +88,7 @@ export function AxiosStoryItem({
       }
       className={
         isSlim
-          ? `group relative flex min-h-[68px] w-full cursor-pointer flex-col justify-between overflow-hidden rounded-none pl-3.5 pr-4 py-2.5 text-left ${
+          ? `group relative flex min-h-[68px] w-full cursor-pointer flex-col justify-between overflow-hidden px-3 py-2.5 text-left ${
               isFocused ? "rail-card-active" : "rail-card"
             }`
           : "axios-article group flex flex-col justify-between min-h-[320px] h-full rounded-2xl p-5 sm:p-6 cursor-pointer text-left"
@@ -109,6 +109,12 @@ export function AxiosStoryItem({
               : "flex min-w-0 flex-wrap items-center gap-1.5"
           }
         >
+          {isSlim && isFocused && (
+            <span
+              className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent-vivid)]"
+              aria-hidden="true"
+            />
+          )}
           {item.categories.map((cat) => (
             <span
               key={cat}
@@ -177,10 +183,10 @@ export function AxiosStoryItem({
             id={isSlim ? `item-slim-title-${item.id}` : `item-title-${item.id}`}
             className={
               isSlim
-                ? `truncate text-[0.9375rem] font-semibold leading-[1.35] tracking-[-0.02em] ${
+                ? `truncate text-[0.9375rem] leading-[1.35] tracking-[-0.02em] ${
                     isFocused
-                      ? "text-[var(--accent)] font-bold"
-                      : "ui-ink group-hover:text-[var(--accent)]"
+                      ? "ui-ink font-bold"
+                      : "ui-ink-sub font-semibold group-hover:ui-ink"
                   }`
                 : "line-clamp-2 text-[1.125rem] sm:text-[1.1875rem] font-bold leading-[1.38] tracking-[-0.02em] ui-ink ko-heading transition-colors group-hover:text-[var(--accent)]"
             }

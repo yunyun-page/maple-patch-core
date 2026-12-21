@@ -780,34 +780,44 @@ export function AxiosPatchFeed({
           >
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               {slides[0]?.type === "overview" && (
-                <button
-                  key="__overview__"
-                  type="button"
-                  ref={(el) => registerSlimElement("__overview__", el)}
-                  aria-current={overviewOpen || undefined}
-                  onClick={() => goToSlide(0)}
-                  className={`group relative mb-1 flex h-[66px] w-full shrink-0 cursor-pointer flex-col justify-between overflow-hidden rounded-none pl-3.5 pr-4 py-2.5 text-left rail-pinned-header ${
-                    overviewOpen ? "rail-card-active" : "rail-card"
-                  }`}
-                >
-                  <div className="flex h-5 shrink-0 items-center justify-between gap-2">
-                    <span className="inline-flex shrink-0 whitespace-nowrap items-center px-2 py-0.5 rounded border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] text-[11px] font-bold tracking-[-0.01em] text-[var(--badge-highlight-ink)]">
-                      패치 전체 요약
-                    </span>
-                    <span className="shrink-0 text-[11px] tabular-nums ui-ink-muted">
-                      v{patch.version} · {sortedAll.length}개
-                    </span>
-                  </div>
-                  <span
-                    className={`mt-1.5 block truncate text-[0.9375rem] font-semibold leading-[1.35] tracking-[-0.02em] ${
-                      overviewOpen
-                        ? "text-[var(--accent)] font-bold"
-                        : "ui-ink group-hover:text-[var(--accent)]"
+                <div className="shrink-0 px-1.5 pb-2 mb-1 border-b ui-divider">
+                  <button
+                    key="__overview__"
+                    type="button"
+                    ref={(el) => registerSlimElement("__overview__", el)}
+                    aria-current={overviewOpen || undefined}
+                    onClick={() => goToSlide(0)}
+                    className={`group relative flex h-[66px] w-full cursor-pointer flex-col justify-between overflow-hidden px-3 py-2.5 text-left rail-pinned-header ${
+                      overviewOpen ? "rail-card-active" : ""
                     }`}
                   >
-                    {patch.title}
-                  </span>
-                </button>
+                    <div className="flex h-5 shrink-0 items-center justify-between gap-2">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        {overviewOpen && (
+                          <span
+                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent-vivid)]"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="inline-flex shrink-0 whitespace-nowrap items-center px-2 py-0.5 rounded border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] text-[11px] font-bold tracking-[-0.01em] text-[var(--badge-highlight-ink)]">
+                          패치 전체 요약
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-[11px] tabular-nums ui-ink-muted">
+                        v{patch.version} · {sortedAll.length}개
+                      </span>
+                    </div>
+                    <span
+                      className={`mt-1.5 block truncate text-[0.9375rem] leading-[1.35] tracking-[-0.02em] ${
+                        overviewOpen
+                          ? "ui-ink font-bold"
+                          : "ui-ink-sub font-semibold group-hover:ui-ink"
+                      }`}
+                    >
+                      {patch.title}
+                    </span>
+                  </button>
+                </div>
               )}
               <div className="relative flex min-h-0 flex-1">
                 <div className="pointer-events-auto absolute -left-3 top-0 bottom-0 flex w-3">
@@ -827,7 +837,7 @@ export function AxiosPatchFeed({
                   data-fade-bottom={railMetrics.fadeBottom ? "true" : "false"}
                   className="rail-list-fade modal-scroll-hidden min-h-0 flex-1 overflow-y-auto overscroll-contain [scroll-behavior:auto]"
                 >
-                <div className="pb-12">
+                <div className="px-1.5 pt-1 pb-12 space-y-1">
                   {slides.map((slide) => {
                     if (slide.type === "overview") return null;
                     const slimItem = itemMap.get(slide.id);
