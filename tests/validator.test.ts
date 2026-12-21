@@ -543,4 +543,227 @@ describe("validateAndNormalizePatch", () => {
       reason: "리마스터 상향",
     });
   });
+
+  it("splits slash/comma/dot-joined job lists, preserves parenthesized names, maps aliases, and deduplicates pairs", () => {
+    const { patch, notes } = validateAndNormalizePatch({
+      ...basePatch,
+      items: [
+        {
+          id: "multi-job-split",
+          baseScore: 70,
+          categories: ["qol"] as const,
+          title: "직업별 지원 안내",
+          summary: "여러 직업 대상 지원",
+          details: [],
+          persona_impacts: [
+            {
+              group: "job_specific" as const,
+              job: "보우마스터/신궁/패스파인더/윈드브레이커/메르세데스",
+              impact: "buff" as const,
+              reason: "초기화 스크롤 지급",
+            },
+            {
+              group: "job_specific" as const,
+              job: "아크메이지(불,독), 아크메이지(썬,콜)·보마",
+              impact: "buff" as const,
+              reason: "중복 보마는 제거되고 괄호 직업명은 유지",
+            },
+            {
+              group: "job_specific" as const,
+              job: "숍",
+              impact: "nerf" as const,
+              reason: "시너지 조정",
+            },
+          ],
+          warnings: [],
+          diff_from_prev: null,
+        },
+      ],
+    });
+
+    const impacts = patch.items[0].persona_impacts;
+    expect(impacts.map((pi) => [pi.group, pi.job])).toEqual([
+      ["job_specific", "보우마스터"],
+      ["job_specific", "신궁"],
+      ["job_specific", "패스파인더"],
+      ["job_specific", "윈드브레이커"],
+      ["job_specific", "메르세데스"],
+      ["job_specific", "아크메이지(불,독)"],
+      ["job_specific", "아크메이지(썬,콜)"],
+      ["job_specific", "비숍"],
+    ]);
+    expect(notes.some((n) => n.includes("[페르소나 다중 직업 분리]"))).toBe(true);
+    expect(notes.some((n) => n.includes("[페르소나 직업명 정규화]"))).toBe(true);
+  });
+
+  it("downgrades generic multi-job labels and unresolvable job values to group all without job", () => {
+    const { patch, notes } = validateAndNormalizePatch({
+      ...basePatch,
+      items: [
+        {
+          id: "generic-job-fallback",
+          baseScore: 65,
+          categories: ["qol"] as const,
+          title: "공통 편의성 안내",
+          summary: "전체 직업 대상 개선",
+          details: [],
+          persona_impacts: [
+            {
+              group: "job_specific" as const,
+              job: "다수 직업",
+              impact: "buff" as const,
+              reason: "전반 개선",
+            },
+            {
+              group: "job_specific" as const,
+              job: "공통",
+              impact: "buff" as const,
+              reason: "중복 all은 제거",
+            },
+            {
+              group: "job_specific" as const,
+              job: "미확인직업명",
+              impact: "neutral" as const,
+              reason: "미인식 폴백",
+            },
+          ],
+          warnings: [],
+          diff_from_prev: null,
+        },
+      ],
+    });
+
+    const impacts = patch.items[0].persona_impacts;
+    expect(impacts).toEqual([
+      {
+        group: "all",
+        impact: "buff",
+        reason: "전반 개선",
+      },
+    ]);
+    expect("job" in impacts[0]).toBe(false);
+    expect(notes.some((n) => n.includes("[페르소나 일반 직업 라벨 폴백]"))).toBe(
+      true,
+    );
+    expect(notes.some((n) => n.includes("[페르소나 미인식 직업 폴백]"))).toBe(
+      true,
+    );
+  });
+
+  it("backfills missing canonical jobs on multi-job balance cards while avoiding single-job skill false positives and respecting max(50)", () => {
+    const { patch, notes } = validateAndNormalizePatch({
+      ...basePatch,
+      items: [
+        {
+          id: "multi-balance-all-only",
+          baseScore: 76,
+          categories: ["balance"] as const,
+          title: "전 직업 사냥 성능 보강",
+          summary: "주요 직업 사냥기 데미지 상향",
+          details: [
+            "비숍 빅뱅 VI, 섀도어 메소 익스플로젼 VI 상향",
+            "히어로 및 팔라딘 무기 보너스 단일화",
+            "아크메이지(불,독) 및 블루 아카이브 관련 예외 없음",
+          ],
+          persona_impacts: [
+            {
+              group: "all" as const,
+              impact: "buff" as const,
+              reason: "사냥 원킬컷 완화",
+            },
+          ],
+          balance_analysis: {
+            job: "전 직업 공통",
+            skill: "사냥기 전반",
+            theoretical_damage_delta_pct: null,
+            structural_tags: ["수치_상향"],
+            verdict: "다수 직업 사냥기 보강",
+          },
+          warnings: [],
+          diff_from_prev: null,
+        },
+        {
+          id: "multi-balance-partial",
+          baseScore: 76,
+          categories: ["balance"] as const,
+          title: "다수 직업 일몹뎀 상향",
+          summary: "비숍·섀도어·팔라딘 조정",
+          details: ["나이트로드 쇼다운, 카이저 기가 슬래셔 상향"],
+          persona_impacts: [
+            {
+              group: "all" as const,
+              impact: "buff" as const,
+              reason: "사냥 화력 개선",
+            },
+            {
+              group: "job_specific" as const,
+              job: "팔라딘",
+              impact: "mixed" as const,
+              reason: "한손검 크뎀 1% 감소",
+            },
+          ],
+          balance_analysis: {
+            job: "다수 직업(비숍·섀도어·팔라딘 등 11종+)",
+            skill: "6차 사냥기",
+            theoretical_damage_delta_pct: null,
+            structural_tags: ["수치_상향"],
+            verdict: "다수 직업 보강",
+          },
+          warnings: [],
+          diff_from_prev: null,
+        },
+        {
+          id: "single-job-zero-skill",
+          baseScore: 95,
+          categories: ["balance"] as const,
+          title: "메카닉 리마스터",
+          summary: "그라운드 제로 상향",
+          details: ["6차 그라운드 제로 무적 시간 43% 증가"],
+          persona_impacts: [
+            {
+              group: "job_specific" as const,
+              job: "메카닉",
+              impact: "buff" as const,
+              reason: "전면 리마스터",
+            },
+          ],
+          balance_analysis: {
+            job: "메카닉",
+            skill: "그라운드 제로 VI",
+            theoretical_damage_delta_pct: 14.5,
+            structural_tags: ["리마스터"],
+            verdict: "메카닉 상향",
+          },
+          warnings: [],
+          diff_from_prev: null,
+        },
+      ],
+    });
+
+    const allOnly = patch.items.find((i) => i.id === "multi-balance-all-only")!;
+    expect(
+      allOnly.persona_impacts
+        .filter((pi) => pi.group === "job_specific")
+        .map((pi) => pi.job),
+    ).toEqual(["비숍", "섀도어", "히어로", "팔라딘", "아크메이지(불,독)"]);
+    // Must not false-match "카이" from "아카이브" or "아크" from "아크메이지(불,독)".
+    expect(allOnly.persona_impacts.some((pi) => pi.job === "카이")).toBe(false);
+    expect(allOnly.persona_impacts.some((pi) => pi.job === "아크")).toBe(false);
+
+    const partial = patch.items.find((i) => i.id === "multi-balance-partial")!;
+    const paladin = partial.persona_impacts.find((pi) => pi.job === "팔라딘")!;
+    expect(paladin.impact).toBe("mixed");
+    expect(
+      partial.persona_impacts
+        .filter((pi) => pi.group === "job_specific")
+        .map((pi) => pi.job),
+    ).toEqual(["팔라딘", "비숍", "섀도어", "나이트로드", "카이저"]);
+
+    const singleJob = patch.items.find((i) => i.id === "single-job-zero-skill")!;
+    expect(singleJob.persona_impacts.map((pi) => pi.job)).toEqual(["메카닉"]);
+
+    expect(notes.some((n) => n.includes("[페르소나 밸런스 직업 보강]"))).toBe(
+      true,
+    );
+  });
 });

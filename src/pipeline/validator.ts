@@ -9,12 +9,18 @@ import {
   inferRevisionKind,
   resolveDiffMeta,
 } from "@/algorithms/revisions";
+import {
+  extractCanonicalJobsFromText,
+  isGenericMultiJobLabel,
+  resolveCanonicalJobs,
+} from "@/lib/jobs";
 import { sanitizeSafeId } from "@/lib/safeId";
 import {
   PatchSummarySchema,
   type Category,
   type PatchItem,
   type PatchSummary,
+  type PersonaImpact,
   type RevisionKind,
 } from "@/lib/schema";
 
@@ -186,6 +192,7 @@ const MAX_DETAIL_CHARS = 500;
 const MAX_DETAILS_COUNT = 12;
 const MAX_WARNING_CHARS = 100;
 const MAX_WARNINGS_COUNT = 12;
+const MAX_PERSONA_IMPACTS_COUNT = 50;
 const MAX_REASON_CHARS = 300;
 const MAX_VERDICT_CHARS = 500;
 const MAX_SHORT_LABEL_CHARS = 200;
@@ -489,12 +496,16 @@ function preNormalizeRawPatch(raw: unknown, notes: string[]): unknown {
         item.diff_from_prev = coerced;
       }
 
-      // persona_impacts 누락·한글 impact·빈 job_specific 보정
+      // persona_impacts 누락·한글 impact·직업명 정규화/분리·중복 제거 보정
       if (item.persona_impacts === undefined || item.persona_impacts === null) {
         item.persona_impacts = [];
       } else if (Array.isArray(item.persona_impacts)) {
-        item.persona_impacts = item.persona_impacts.map((pi) => {
-          if (!pi || typeof pi !== "object" || Array.isArray(pi)) return pi;
+        const expanded: unknown[] = [];
+        for (const pi of item.persona_impacts) {
+          if (!pi || typeof pi !== "object" || Array.isArray(pi)) {
+            expanded.push(pi);
+            continue;
+          }
           const nextPi = { ...(pi as Record<string, unknown>) };
           if (
             typeof nextPi.group !== "string" ||
@@ -511,6 +522,15 @@ function preNormalizeRawPatch(raw: unknown, notes: string[]): unknown {
               nextPi.impact = mappedImpact;
             }
           }
+          if (typeof nextPi.reason === "string") {
+            nextPi.reason = truncateWithNote(
+              nextPi.reason,
+              MAX_REASON_CHARS,
+              `${itemId}.persona_impacts.reason`,
+              notes,
+            );
+          }
+
           if (nextPi.group === "job_specific") {
             const jobText =
               typeof nextPi.job === "string" ? nextPi.job.trim() : "";
@@ -520,22 +540,77 @@ function preNormalizeRawPatch(raw: unknown, notes: string[]): unknown {
               notes.push(
                 `[페르소나 직업 누락 폴백] ${itemId}: job_specific(빈 job) → all`,
               );
+              expanded.push(nextPi);
+            } else if (isGenericMultiJobLabel(jobText)) {
+              nextPi.group = "all";
+              delete nextPi.job;
+              notes.push(
+                `[페르소나 일반 직업 라벨 폴백] ${itemId}: job_specific("${jobText}") → all`,
+              );
+              expanded.push(nextPi);
             } else {
-              nextPi.job = jobText;
+              const resolvedJobs = resolveCanonicalJobs(jobText);
+              if (resolvedJobs.length === 0) {
+                nextPi.group = "all";
+                delete nextPi.job;
+                notes.push(
+                  `[페르소나 미인식 직업 폴백] ${itemId}: job_specific("${jobText}") → all`,
+                );
+                expanded.push(nextPi);
+              } else if (resolvedJobs.length === 1) {
+                const canonical = resolvedJobs[0];
+                nextPi.job = canonical;
+                if (canonical !== jobText) {
+                  notes.push(
+                    `[페르소나 직업명 정규화] ${itemId}: "${jobText}" → "${canonical}"`,
+                  );
+                }
+                expanded.push(nextPi);
+              } else {
+                notes.push(
+                  `[페르소나 다중 직업 분리] ${itemId}: "${jobText}" → ${resolvedJobs.join(", ")}`,
+                );
+                for (const canonical of resolvedJobs) {
+                  expanded.push({ ...nextPi, job: canonical });
+                }
+              }
             }
-          } else if (nextPi.job !== undefined) {
-            delete nextPi.job;
+          } else {
+            if (nextPi.job !== undefined) {
+              delete nextPi.job;
+            }
+            expanded.push(nextPi);
           }
-          if (typeof nextPi.reason === "string") {
-            nextPi.reason = truncateWithNote(
-              nextPi.reason,
-              MAX_REASON_CHARS,
-              `${itemId}.persona_impacts.reason`,
-              notes,
-            );
+        }
+
+        const deduped: unknown[] = [];
+        const seenKeys = new Set<string>();
+        for (const entry of expanded) {
+          if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+            deduped.push(entry);
+            continue;
           }
-          return nextPi;
-        });
+          const rec = entry as Record<string, unknown>;
+          const groupKey = typeof rec.group === "string" ? rec.group : "";
+          const jobKey = typeof rec.job === "string" ? rec.job : "";
+          const dedupeKey = `${groupKey}:${jobKey}`;
+          if (groupKey && seenKeys.has(dedupeKey)) {
+            continue;
+          }
+          if (groupKey) {
+            seenKeys.add(dedupeKey);
+          }
+          deduped.push(entry);
+        }
+
+        if (deduped.length > MAX_PERSONA_IMPACTS_COUNT) {
+          notes.push(
+            `[persona_impacts 개수 절단] ${itemId}: ${deduped.length}개 → ${MAX_PERSONA_IMPACTS_COUNT}개`,
+          );
+          item.persona_impacts = deduped.slice(0, MAX_PERSONA_IMPACTS_COUNT);
+        } else {
+          item.persona_impacts = deduped;
+        }
       }
 
       // balance_analysis.structural_tags 누락 보정
@@ -685,6 +760,117 @@ function sanitizeSubtitle(
   return undefined;
 }
 
+function inferBackfillImpact(
+  item: PatchItem,
+): PersonaImpact["impact"] {
+  const allEntry = item.persona_impacts.find((pi) => pi.group === "all");
+  if (allEntry) return allEntry.impact;
+  if (item.persona_impacts.length > 0) return item.persona_impacts[0].impact;
+
+  const tags = item.balance_analysis?.structural_tags ?? [];
+  const hasUp = tags.some((t) => t.includes("상향") || t.includes("개선"));
+  const hasDown = tags.some(
+    (t) => t.includes("하향") || t.includes("감소") || t.includes("삭제"),
+  );
+  if (hasUp && hasDown) return "mixed";
+  if (hasUp) return "buff";
+  if (hasDown) return "nerf";
+  return "neutral";
+}
+
+function backfillBalanceJobImpacts(
+  item: PatchItem,
+  notes: string[],
+): PersonaImpact[] {
+  if (!item.categories.includes("balance")) {
+    return item.persona_impacts;
+  }
+
+  const baJobText = item.balance_analysis?.job?.trim() ?? "";
+  const baJobs = baJobText ? extractCanonicalJobsFromText(baJobText) : [];
+  const isSingleJobBalanceCard =
+    baJobText.length > 0 &&
+    !isGenericMultiJobLabel(baJobText) &&
+    resolveCanonicalJobs(baJobText).length === 1 &&
+    baJobs.length === 1;
+
+  const candidateJobs: string[] = [];
+  const seenCandidates = new Set<string>();
+  const addCandidate = (job: string) => {
+    if (!seenCandidates.has(job)) {
+      seenCandidates.add(job);
+      candidateJobs.push(job);
+    }
+  };
+
+  for (const job of baJobs) {
+    addCandidate(job);
+  }
+  if (!isSingleJobBalanceCard) {
+    for (const detail of item.details) {
+      for (const job of extractCanonicalJobsFromText(detail)) {
+        addCandidate(job);
+      }
+    }
+  }
+
+  if (candidateJobs.length === 0) {
+    return item.persona_impacts;
+  }
+
+  const existingKeys = new Set<string>(
+    item.persona_impacts.map((pi) => `${pi.group}:${pi.job ?? ""}`),
+  );
+  const missingJobs = candidateJobs.filter(
+    (job) => !existingKeys.has(`job_specific:${job}`),
+  );
+
+  if (missingJobs.length === 0) {
+    return item.persona_impacts;
+  }
+
+  const allEntry = item.persona_impacts.find((pi) => pi.group === "all");
+  const fallbackImpact = inferBackfillImpact(item);
+  const fallbackReason = truncateText(
+    (
+      allEntry?.reason ||
+      item.persona_impacts[0]?.reason ||
+      item.balance_analysis?.verdict ||
+      item.summary ||
+      item.title
+    ).trim(),
+    MAX_REASON_CHARS,
+  );
+
+  const nextImpacts: PersonaImpact[] = [...item.persona_impacts];
+  const addedJobs: string[] = [];
+
+  for (const job of missingJobs) {
+    if (nextImpacts.length >= MAX_PERSONA_IMPACTS_COUNT) {
+      notes.push(
+        `[persona_impacts 개수 상한] ${item.id}: 최대 ${MAX_PERSONA_IMPACTS_COUNT}개 제한으로 일부 보강 직업 생략`,
+      );
+      break;
+    }
+    nextImpacts.push({
+      group: "job_specific",
+      job,
+      impact: fallbackImpact,
+      reason: fallbackReason,
+    });
+    existingKeys.add(`job_specific:${job}`);
+    addedJobs.push(job);
+  }
+
+  if (addedJobs.length > 0) {
+    notes.push(
+      `[페르소나 밸런스 직업 보강] ${item.id}: ${addedJobs.join(", ")} 추가`,
+    );
+  }
+
+  return nextImpacts;
+}
+
 export function validateAndNormalizePatch(raw: unknown): ValidationResult {
   const notes: string[] = [];
   const preNormalized = preNormalizeRawPatch(raw, notes);
@@ -776,6 +962,10 @@ export function validateAndNormalizePatch(raw: unknown): ValidationResult {
       } else {
         delete next.subtitle;
       }
+    }
+
+    if (next.categories.includes("balance")) {
+      next.persona_impacts = backfillBalanceJobImpacts(next, notes);
     }
 
     return next;

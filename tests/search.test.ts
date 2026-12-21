@@ -1,11 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
+  JOB_ALIASES,
+  SEARCH_SYNONYMS,
   buildSearchIndex,
   decomposeChoseong,
   normalizeSearchText,
   searchItems,
   tokenizeSearchQuery,
 } from "@/algorithms/search";
+import {
+  CANONICAL_JOBS,
+  GENERIC_MULTI_JOB_LABELS,
+  JOB_SEARCH_SYNONYMS,
+  resolveCanonicalJobs,
+} from "@/lib/jobs";
 import type { PatchItem, PatchSummary } from "@/lib/schema";
 
 function makeItem(overrides: Partial<PatchItem> & { id: string }): PatchItem {
@@ -250,5 +258,36 @@ describe("searchItems", () => {
     const msIds = searchItems(sample, "ㅁㅅ", sampleIndex).map((i) => i.id);
     expect(msIds[0]).toBe("meso");
     expect(msIds).not.toContain("xaudio");
+  });
+});
+
+describe("canonical job registry & SEARCH_SYNONYMS parity", () => {
+  it("keeps SEARCH_SYNONYMS and JOB_ALIASES in sync with JOB_SEARCH_SYNONYMS", () => {
+    for (const [alias, targets] of Object.entries(JOB_SEARCH_SYNONYMS)) {
+      expect(SEARCH_SYNONYMS[alias]).toEqual(targets);
+      expect(JOB_ALIASES[alias]).toBe(targets[0]);
+      expect(CANONICAL_JOBS).toContain(targets[0]);
+    }
+    expect(CANONICAL_JOBS).toContain("아크메이지(불,독)");
+    expect(CANONICAL_JOBS).toContain("아크메이지(썬,콜)");
+    expect(GENERIC_MULTI_JOB_LABELS).toContain("다수 직업");
+    expect(GENERIC_MULTI_JOB_LABELS).toContain("공통");
+  });
+
+  it("resolves delimited strings, aliases, and parenthesized canonical job names", () => {
+    expect(
+      resolveCanonicalJobs("보우마스터/신궁/패스파인더/윈드브레이커/메르세데스"),
+    ).toEqual(["보우마스터", "신궁", "패스파인더", "윈드브레이커", "메르세데스"]);
+    expect(
+      resolveCanonicalJobs("아크메이지(불,독), 아크메이지(썬,콜)"),
+    ).toEqual(["아크메이지(불,독)", "아크메이지(썬,콜)"]);
+    expect(resolveCanonicalJobs("보마 · 불독 · 썬콜 · 숍")).toEqual([
+      "보우마스터",
+      "아크메이지(불,독)",
+      "아크메이지(썬,콜)",
+      "비숍",
+    ]);
+    expect(resolveCanonicalJobs("다수 직업")).toEqual([]);
+    expect(resolveCanonicalJobs("공통")).toEqual([]);
   });
 });

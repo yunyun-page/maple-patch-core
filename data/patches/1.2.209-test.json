@@ -350,8 +350,8 @@
         "리프 최대 5개",
         "4월드 통합보스 제외"
       ],
-      "diff_from_prev": "챌린저스 길드 아레나 거점 점수 표 정렬 수정",
-      "changeType": "modified"
+      "changeType": "modified",
+      "diff_from_prev": "챌린저스 길드 아레나 거점 점수 표 정렬 수정"
     },
     {
       "id": "item-hyper-burning-max",
@@ -596,6 +596,48 @@
           "job": "팔라딘",
           "impact": "mixed",
           "reason": "무기 제한 삭제는 편의성 상향이나 한손검 크뎀 6%→5% 감소"
+        },
+        {
+          "group": "job_specific",
+          "job": "비숍",
+          "impact": "buff",
+          "reason": "다수 직업의 일반 사냥 화력과 이동기·연계 반응성 개선"
+        },
+        {
+          "group": "job_specific",
+          "job": "섀도어",
+          "impact": "buff",
+          "reason": "다수 직업의 일반 사냥 화력과 이동기·연계 반응성 개선"
+        },
+        {
+          "group": "job_specific",
+          "job": "나이트로드",
+          "impact": "buff",
+          "reason": "다수 직업의 일반 사냥 화력과 이동기·연계 반응성 개선"
+        },
+        {
+          "group": "job_specific",
+          "job": "바이퍼",
+          "impact": "buff",
+          "reason": "다수 직업의 일반 사냥 화력과 이동기·연계 반응성 개선"
+        },
+        {
+          "group": "job_specific",
+          "job": "나이트워커",
+          "impact": "buff",
+          "reason": "다수 직업의 일반 사냥 화력과 이동기·연계 반응성 개선"
+        },
+        {
+          "group": "job_specific",
+          "job": "카이저",
+          "impact": "buff",
+          "reason": "다수 직업의 일반 사냥 화력과 이동기·연계 반응성 개선"
+        },
+        {
+          "group": "job_specific",
+          "job": "칼리",
+          "impact": "buff",
+          "reason": "다수 직업의 일반 사냥 화력과 이동기·연계 반응성 개선"
         }
       ],
       "warnings": [
@@ -702,8 +744,8 @@
         "메이플ID당 1회",
         "일부 보상 월드 전용"
       ],
-      "diff_from_prev": "챌린저스 길드 아레나 거점 점수 표 정렬 수정",
-      "changeType": "modified"
+      "changeType": "modified",
+      "diff_from_prev": "챌린저스 길드 아레나 거점 점수 표 정렬 수정"
     },
     {
       "id": "item-hexa-burning-mine",
@@ -785,8 +827,8 @@
         "리프 시 지원 종료",
         "지원 중 강화 불가"
       ],
-      "diff_from_prev": "챌린저스 길드 아레나 거점 점수 표 정렬 수정",
-      "changeType": "modified"
+      "changeType": "modified",
+      "diff_from_prev": "챌린저스 길드 아레나 거점 점수 표 정렬 수정"
     },
     {
       "id": "item-job-trial-system",
@@ -809,8 +851,8 @@
       "warnings": [
         "체험 중 UI·교류 제한"
       ],
-      "diff_from_prev": "직업 체험 퇴장 시 클라이언트 종료 현상 완화",
-      "changeType": "added"
+      "changeType": "added",
+      "diff_from_prev": "직업 체험 퇴장 시 클라이언트 종료 현상 완화"
     },
     {
       "id": "item-challengers-artifact",
@@ -837,8 +879,8 @@
         "리프 시 효과 미적용",
         "티어별 레벨 상한"
       ],
-      "diff_from_prev": "챌린저스 길드 아레나 거점 점수 표 정렬 수정",
-      "changeType": "modified"
+      "changeType": "modified",
+      "diff_from_prev": "챌린저스 길드 아레나 거점 점수 표 정렬 수정"
     },
     {
       "id": "item-challengers-guild-arena",
@@ -909,8 +951,8 @@
         "tradable": false,
         "auction_note": "넥슨캐시 전용 상품으로 각 19,800캐시(EXP 패스 적용 후 프리미엄 구매 가능), 청약철회 불가"
       },
-      "diff_from_prev": "챌린저스 길드 아레나 거점 점수 표 정렬 수정",
-      "changeType": "modified"
+      "changeType": "modified",
+      "diff_from_prev": "챌린저스 길드 아레나 거점 점수 표 정렬 수정"
     },
     {
       "id": "item-challengers-supply",
@@ -936,8 +978,8 @@
         "보상 3월 25일 만료",
         "저기여 파티원 미지급"
       ],
-      "diff_from_prev": "챌린저스 길드 아레나 거점 점수 표 정렬 수정",
-      "changeType": "modified"
+      "changeType": "modified",
+      "diff_from_prev": "챌린저스 길드 아레나 거점 점수 표 정렬 수정"
     },
     {
       "id": "item-critical-boss-auction-bugfix",
@@ -1044,8 +1086,8 @@
         "챌린저스 내 수정 불가",
         "외형 장비 공유 제외"
       ],
-      "diff_from_prev": "챌린저스 길드 아레나 거점 점수 표 정렬 수정",
-      "changeType": "modified"
+      "changeType": "modified",
+      "diff_from_prev": "챌린저스 길드 아레나 거점 점수 표 정렬 수정"
     },
     {
       "id": "item-winter-white-arx-drink",

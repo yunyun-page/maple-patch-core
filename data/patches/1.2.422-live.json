@@ -326,6 +326,60 @@
           "group": "all",
           "impact": "buff",
           "reason": "사냥 주력기 퍼뎀 대폭 보강으로 고레벨 필드 사냥 원킬 컷 진입 장벽 완화"
+        },
+        {
+          "group": "job_specific",
+          "job": "비숍",
+          "impact": "buff",
+          "reason": "사냥 주력기 퍼뎀 대폭 보강으로 고레벨 필드 사냥 원킬 컷 진입 장벽 완화"
+        },
+        {
+          "group": "job_specific",
+          "job": "섀도어",
+          "impact": "buff",
+          "reason": "사냥 주력기 퍼뎀 대폭 보강으로 고레벨 필드 사냥 원킬 컷 진입 장벽 완화"
+        },
+        {
+          "group": "job_specific",
+          "job": "나이트로드",
+          "impact": "buff",
+          "reason": "사냥 주력기 퍼뎀 대폭 보강으로 고레벨 필드 사냥 원킬 컷 진입 장벽 완화"
+        },
+        {
+          "group": "job_specific",
+          "job": "바이퍼",
+          "impact": "buff",
+          "reason": "사냥 주력기 퍼뎀 대폭 보강으로 고레벨 필드 사냥 원킬 컷 진입 장벽 완화"
+        },
+        {
+          "group": "job_specific",
+          "job": "히어로",
+          "impact": "buff",
+          "reason": "사냥 주력기 퍼뎀 대폭 보강으로 고레벨 필드 사냥 원킬 컷 진입 장벽 완화"
+        },
+        {
+          "group": "job_specific",
+          "job": "팔라딘",
+          "impact": "buff",
+          "reason": "사냥 주력기 퍼뎀 대폭 보강으로 고레벨 필드 사냥 원킬 컷 진입 장벽 완화"
+        },
+        {
+          "group": "job_specific",
+          "job": "일리움",
+          "impact": "buff",
+          "reason": "사냥 주력기 퍼뎀 대폭 보강으로 고레벨 필드 사냥 원킬 컷 진입 장벽 완화"
+        },
+        {
+          "group": "job_specific",
+          "job": "카인",
+          "impact": "buff",
+          "reason": "사냥 주력기 퍼뎀 대폭 보강으로 고레벨 필드 사냥 원킬 컷 진입 장벽 완화"
+        },
+        {
+          "group": "job_specific",
+          "job": "카데나",
+          "impact": "buff",
+          "reason": "사냥 주력기 퍼뎀 대폭 보강으로 고레벨 필드 사냥 원킬 컷 진입 장벽 완화"
         }
       ],
       "warnings": [
