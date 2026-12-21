@@ -19,6 +19,7 @@ import {
 } from "@/lib/viewStateRestore";
 import type { PatchIndexEntry, PatchSummary } from "@/lib/schema";
 import { closeHeaderMenus } from "@/scripts/headerMenus";
+import { AccessibleScrollPane } from "./AccessibleScrollPane";
 import { AxiosStoryItem } from "./AxiosStoryItem";
 import {
   CategoryFilterStrip,
@@ -777,18 +778,16 @@ export function AxiosPatchFeed({
           <div className="rail-vertical-divider" aria-hidden="true" />
 
           <div className="relative flex min-h-0 min-w-0 flex-1 pl-3 sm:pl-4">
-            <section
-              className="flex min-h-0 min-w-0 flex-1 overflow-hidden"
-              aria-labelledby={currentSlide.labelledBy}
-            >
-              <div
+            <section className="accessible-scroll-pane-host flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl">
+              <AccessibleScrollPane
                 id="detail-body-scroll"
                 ref={detailScrollRef}
-                tabIndex={-1}
+                labelledBy={currentSlide.labelledBy}
+                hasOverflow={detailMetrics.visible}
                 onScroll={syncDetailMetrics}
                 data-fade-top={detailMetrics.fadeTop ? "true" : "false"}
                 data-fade-bottom={detailMetrics.fadeBottom ? "true" : "false"}
-                className="rail-scroll-mask modal-scroll-hidden min-h-0 flex-1 overflow-y-auto overscroll-contain outline-none [scroll-behavior:auto]"
+                className="rail-scroll-mask modal-scroll-hidden min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-xl [scroll-behavior:auto]"
               >
                 <div className="min-w-0 pb-12">
                   <div className="px-5 sm:px-8 pt-5 sm:pt-7 pb-0">
@@ -796,7 +795,7 @@ export function AxiosPatchFeed({
                   </div>
                   {currentSlide.body}
                 </div>
-              </div>
+              </AccessibleScrollPane>
             </section>
             <div className="pointer-events-auto absolute -right-3 top-0 bottom-0 flex w-3">
               <RailScrollSlider

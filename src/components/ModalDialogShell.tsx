@@ -12,6 +12,7 @@ import {
   useModalDeckSwipe,
   type SwipeCommitAction,
 } from "@/hooks/useModalSwipe";
+import { AccessibleScrollPane } from "./AccessibleScrollPane";
 
 const CARD_GAP_PX = 16;
 const SLIDE_DURATION_MS = 280;
@@ -539,17 +540,19 @@ export function ModalDialogShell({
             </div>
 
             {/* Scrollable Body */}
-            <div
+            <AccessibleScrollPane
               ref={isCurrent ? scrollRef : undefined}
+              active={isCurrent}
+              labelledBy={slide.labelledBy}
               onScroll={isCurrent ? handleScroll : undefined}
               className={`modal-scroll-hidden flex-1 min-h-0 ${
                 isCurrent
-                  ? "overflow-y-auto overscroll-contain touch-pan-y"
+                  ? "overflow-y-auto overscroll-contain touch-pan-y rounded-b-[15px]"
                   : "overflow-hidden"
               }`}
             >
               {slide.body}
-            </div>
+            </AccessibleScrollPane>
 
             {/* Brief swipe hint pill on initial open */}
             {isCurrent && hasNav && (
