@@ -217,11 +217,19 @@ export function AxiosPatchFeed({
     // Desktop pane: return focus to the originating grid trigger once it remounts.
     if (isDesktop && (closingOverview || closingItemId)) {
       window.requestAnimationFrame(() => {
-        const target = closingOverview
+        const container = closingOverview
           ? document.getElementById("patch-overview-open-btn")
           : closingItemId
-            ? document.getElementById(`item-${closingItemId}`)
+            ? (document.getElementById(`item-${closingItemId}`) ??
+              document.getElementById(`item-slim-${closingItemId}`))
             : null;
+        const target =
+          container instanceof HTMLButtonElement
+            ? container
+            : (container?.querySelector<HTMLButtonElement>(
+                "button.card-open-trigger",
+              ) ??
+              null);
         const focusTarget = target ?? document.getElementById("main-content");
         focusTarget?.focus({ preventScroll: true });
       });
