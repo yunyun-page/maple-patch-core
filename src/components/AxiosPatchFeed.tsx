@@ -717,7 +717,7 @@ export function AxiosPatchFeed({
                     href={notice.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--line)] bg-[var(--bg-surface)] hover:border-[var(--accent-vivid)] hover:text-[var(--accent)] text-xs font-medium ui-ink-sub shrink-0 transition-colors"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--border-control)] bg-[var(--bg-surface)] hover:border-[var(--accent-vivid)] hover:text-[var(--accent)] text-xs font-medium ui-ink-sub shrink-0 transition-colors"
                     title={notice.title}
                   >
                     {notice.title} ↗
@@ -746,7 +746,7 @@ export function AxiosPatchFeed({
               inputRef={searchInputRef}
             />
             <div
-              className="hidden lg:inline-flex h-9 items-center rounded-lg border border-[var(--line)] bg-[var(--bg-inset-soft)] p-0.5 shrink-0"
+              className="hidden lg:inline-flex h-9 items-center rounded-lg border border-[var(--border-control)] bg-[var(--bg-inset-soft)] p-0.5 shrink-0"
               role="group"
               aria-label="보기 방식 전환"
             >

@@ -26,6 +26,7 @@
   --text-muted: #6E564E;
   --border-subtle: #D7C3AE;
   --border-strong: #856A64;
+  --border-control: #856A64;
   --chip-border: #D7C3AE;
   --ink-primary: var(--text-primary);
   --ink-secondary: var(--text-secondary);
@@ -99,6 +100,7 @@
   --text-muted: #9C968F;
   --border-subtle: rgba(255, 255, 255, 0.11);
   --border-strong: rgba(255, 255, 255, 0.26);
+  --border-control: #76726D;
   --chip-border: rgba(255, 255, 255, 0.14);
   --ink-primary: var(--text-primary);
   --ink-secondary: var(--text-secondary);
@@ -181,6 +183,12 @@
 }
 .ui-divider {
   border-color: var(--line-inner);
+}
+
+@layer components {
+  .ui-control-frame {
+    border: 1px solid var(--border-control);
+  }
 }
 
 /* Subtle Halftone Sun editorial dot textures (decorative only, never behind dense body text) */
