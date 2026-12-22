@@ -69,6 +69,7 @@ export function PatchOverviewCard({
           )}
         </div>
         <button
+          id="patch-overview-open-btn"
           type="button"
           onClick={onOpen}
           aria-label="패치 전체 요약 자세히 보기"
