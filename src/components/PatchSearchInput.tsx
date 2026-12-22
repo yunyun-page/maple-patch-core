@@ -68,7 +68,7 @@ export function PatchSearchInput({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="제목·직업·스킬·보상 검색"
+          placeholder="직업·상향/하향·스펙 검색"
           aria-label="패치 항목 검색"
           aria-keyshortcuts="Control+K Meta+K"
           className={`h-9 w-full rounded-lg border border-[var(--border-strong)]/70 bg-[var(--bg-surface)] pl-9 ${
