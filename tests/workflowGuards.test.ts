@@ -119,4 +119,41 @@ describe("workflow SHA guards", () => {
       syncReusable.indexOf("name: Commit and push updated patch JSON"),
     );
   });
+
+  it("deploy exposes outdated skip status via workflow_call and deploy job outputs", () => {
+    const workflowCallMatch = deploy.match(
+      /workflow_call:\r?\n([\s\S]*?)concurrency:/,
+    );
+    expect(workflowCallMatch?.[1]).toContain("outputs:");
+    expect(workflowCallMatch?.[1]).toContain("outdated:");
+    expect(workflowCallMatch?.[1]).toContain(
+      "value: ${{ jobs.deploy.outputs.outdated }}",
+    );
+
+    const jobOutputsMatch = deploy.match(/outputs:\r?\n([\s\S]*?)if:/);
+    expect(jobOutputsMatch?.[1]).toContain(
+      "outdated: ${{ steps.check-stale-ref.outputs.outdated || 'false' }}",
+    );
+  });
+
+  it("sync and rescore callers extend verify wait budget (>=180s, safely under 5m timeout) when deploy is outdated", () => {
+    const rescore = readWorkflow("rescore-latest.yml");
+    for (const wf of [syncReusable, rescore]) {
+      expect(wf).toContain("timeout-minutes: 5");
+      expect(wf).toContain("needs.deploy.outputs.outdated");
+      expect(wf).toContain('if [ "$DEPLOY_OUTDATED" = "true" ]; then');
+      expect(wf).toContain("outdated=true");
+
+      const flagMatch = wf.match(
+        /--max-attempts\s+(\d+)\s+--interval-seconds\s+(\d+)/,
+      );
+      expect(flagMatch).not.toBeNull();
+      const maxAttempts = Number(flagMatch?.[1]);
+      const intervalSeconds = Number(flagMatch?.[2]);
+      const maxWaitSeconds = (maxAttempts - 1) * intervalSeconds;
+      expect(maxWaitSeconds).toBeGreaterThanOrEqual(180);
+      // Leave ample margin for 14-20s runner setup and HTTP requests under timeout-minutes: 5 (300s).
+      expect(maxWaitSeconds).toBeLessThanOrEqual(240);
+    }
+  });
 });
