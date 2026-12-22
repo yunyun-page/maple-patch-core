@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   comparePatchRecency,
   findActiveTestworldPatch,
+  findPrecedingTestworldPatch,
   resolvePatchLifecycle,
   shouldPauseLiveSyncDuringTestWeek,
 } from "@/lib/patchCycle";
@@ -145,5 +146,63 @@ describe("patchCycle weekly lifecycle & live sync pause", () => {
         todayIso: "2026-12-18",
       }).paused,
     ).toBe(false);
+  });
+});
+
+describe("findPrecedingTestworldPatch", () => {
+  const liveOld = makeEntry("1.2.421-live", "live", "2026-11-19");
+  const testOld = makeEntry("1.2.208-test", "test", "2026-11-12");
+  const testCurrent = makeEntry("1.2.209-test", "test", "2026-12-13");
+  const liveNext = makeEntry("1.2.422-live", "live", "2026-12-17");
+
+  it("pairs a preceding testworld patch with a new live patch", () => {
+    const match = findPrecedingTestworldPatch({
+      targetLivePatchId: "1.2.422-live",
+      targetLivePublishedAt: "2026-12-17",
+      existingEntries: [testOld, liveOld, testCurrent],
+    });
+    expect(match?.id).toBe("1.2.209-test");
+  });
+
+  it("returns null when no test patch exists after the prior live patch", () => {
+    const match = findPrecedingTestworldPatch({
+      targetLivePatchId: "1.2.422-live",
+      targetLivePublishedAt: "2026-12-17",
+      existingEntries: [testOld, liveOld],
+    });
+    expect(match).toBeNull();
+  });
+
+  it("pairs when the live patch shares the same publishedAt date as the test patch", () => {
+    const sameDayTest = makeEntry("1.2.209-test", "test", "2026-12-17");
+    const match = findPrecedingTestworldPatch({
+      targetLivePatchId: "1.2.422-live",
+      targetLivePublishedAt: "2026-12-17",
+      existingEntries: [liveOld, sameDayTest],
+    });
+    expect(match?.id).toBe("1.2.209-test");
+  });
+
+  it("still pairs when the test patch periodEnd has already passed", () => {
+    const endedTest: PatchIndexEntry = {
+      ...testCurrent,
+      periodEnd: "2026-12-16",
+    };
+    const match = findPrecedingTestworldPatch({
+      targetLivePatchId: "1.2.422-live",
+      targetLivePublishedAt: "2026-12-18",
+      existingEntries: [liveOld, endedTest],
+    });
+    expect(match?.id).toBe("1.2.209-test");
+  });
+
+  it("excludes targetLivePatchId itself when already present in index and picks the latest test patch in the cycle", () => {
+    const testMinor = makeEntry("1.2.210-test", "test", "2026-12-15");
+    const match = findPrecedingTestworldPatch({
+      targetLivePatchId: "1.2.422-live",
+      targetLivePublishedAt: "2026-12-17",
+      existingEntries: [liveOld, testCurrent, testMinor, liveNext],
+    });
+    expect(match?.id).toBe("1.2.210-test");
   });
 });
