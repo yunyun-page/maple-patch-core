@@ -118,10 +118,18 @@ describe("workflow SHA guards", () => {
     expect(minuteField).not.toBe("0");
   });
 
-  it("sync workflows avoid congested minute-0 cron schedules", () => {
-    expect(syncLive).not.toContain('cron: "0 * * * *"');
-    expect(syncTest).not.toContain('cron: "0 * * * *"');
-    expect(syncTest).toContain('cron: "7,37 * * * *"');
+  it("sync workflows avoid congested minute-0 cron schedules and use 6-hour fallbacks backed by Cloudflare Cron Triggers", () => {
+    expect(syncLive).not.toMatch(/cron:\s*"0\s/);
+    expect(syncTest).not.toMatch(/cron:\s*"0\s/);
+    expect(syncLive).toContain('cron: "17 */6 * * *"');
+    expect(syncTest).toContain('cron: "37 */6 * * *"');
+
+    const wranglerConfig = readFileSync(
+      path.join(process.cwd(), "wrangler.jsonc"),
+      "utf-8",
+    );
+    expect(wranglerConfig).toContain('"17,47 * * * *"');
+    expect(wranglerConfig).toContain('"7,37 * * * *"');
   });
 
   it("reusable sync persists Cloudflare 403 consecutive block streak via Node 24 cache actions", () => {

@@ -47,8 +47,17 @@ function createMockEnv(overrides?: { GITHUB_DISPATCH_TOKEN?: string }) {
   return {
     env: {
       ASSETS: { fetch: assetsFetch },
+      ...overrides,
     },
     assetsFetch,
+  };
+}
+
+function createScheduledController(cron: string): ScheduledController {
+  return {
+    cron,
+    scheduledTime: Date.parse("2026-12-20T00:17:00Z"),
+    noRetry: vi.fn(),
   };
 }
 
