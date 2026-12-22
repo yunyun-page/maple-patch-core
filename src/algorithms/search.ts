@@ -215,6 +215,19 @@ export const SEARCH_SYNONYMS: Record<string, readonly string[]> = {
   dva: ["dva", "디바"],
   몬파핸즈: ["몬스터파크핸즈"],
   아스트라: ["아스트라보조무기", "아스트라"],
+
+  // 영향(버프/너프)·유저 세그먼트(스펙/플레이 스타일)
+  너프: ["하향"],
+  버프: ["상향"],
+  복합영향: ["복합"],
+  유지: ["변동없음"],
+  중스펙: ["중간스펙"],
+  뉴비: ["저스펙", "메린이"],
+  복귀: ["저스펙", "메린이"],
+  초보: ["저스펙", "메린이"],
+  보스돌이: ["멀티월드보돌", "주간보스"],
+  주보돌이: ["멀티월드보돌", "주간보스"],
+  엔드스펙: ["고스펙"],
 };
 
 /** Legacy single-target alias map preserved for backward compatibility. */
@@ -238,6 +251,10 @@ export const CHOSEONG_ALIASES: Record<string, readonly string[]> = {
   ㅁㅍ: ["메이플포인트", "메포"],
   ㅈㅂ: ["직업변경권", "직업변경"],
   ㅊㅅ: ["챌린저스월드", "체인지스크롤"],
+  ㄴㅍ: ["하향"],
+  ㅂㅍ: ["상향"],
+  ㄴㅂ: ["저스펙", "메린이"],
+  ㅁㄹㅇ: ["메린이", "저스펙"],
 };
 
 const NORMALIZED_SYNONYMS = new Map<string, readonly string[]>(

@@ -298,6 +298,172 @@ describe("searchItems", () => {
     ]);
   });
 
+  it("expands impact and persona segment synonyms against persona_impacts labels", () => {
+    const taggedItems = [
+      makeItem({
+        id: "nerf-boss",
+        title: "주간 보스 리워드 조정",
+        persona_impacts: [
+          {
+            group: "multi_world_boss",
+            impact: "nerf",
+            reason: "주간 결정석 수익 감소",
+          },
+        ],
+      }),
+      makeItem({
+        id: "buff-newbie",
+        title: "성장 구간 지원 개편",
+        persona_impacts: [
+          {
+            group: "low_spec",
+            impact: "buff",
+            reason: "초반 육성 부담 완화",
+          },
+        ],
+      }),
+      makeItem({
+        id: "mixed-mid",
+        title: "사냥터 효율 재조정",
+        persona_impacts: [
+          {
+            group: "mid_spec",
+            impact: "mixed",
+            reason: "일부 구간 상승, 일부 감소",
+          },
+        ],
+      }),
+      makeItem({
+        id: "neutral-high",
+        title: "최상위 보스 입장 UI 변경",
+        persona_impacts: [
+          {
+            group: "high_spec",
+            impact: "neutral",
+            reason: "전투 난이도 변동 없음",
+          },
+        ],
+      }),
+      makeItem({
+        id: "bow-nerf",
+        title: "보우마스터 스킬 조정",
+        persona_impacts: [
+          {
+            group: "job_specific",
+            job: "보우마스터",
+            impact: "nerf",
+            reason: "일부 스킬 계수 조정",
+          },
+        ],
+      }),
+    ];
+    const taggedIndex = buildSearchIndex(makePatch(taggedItems), new Map());
+
+    // Impact synonyms
+    expect(searchItems(taggedItems, "너프", taggedIndex).map((i) => i.id)).toEqual([
+      "nerf-boss",
+      "bow-nerf",
+    ]);
+    expect(searchItems(taggedItems, "버프", taggedIndex).map((i) => i.id)).toEqual([
+      "buff-newbie",
+    ]);
+    expect(searchItems(taggedItems, "복합영향", taggedIndex).map((i) => i.id)).toEqual([
+      "mixed-mid",
+    ]);
+    expect(searchItems(taggedItems, "유지", taggedIndex).map((i) => i.id)).toEqual([
+      "neutral-high",
+    ]);
+
+    // Player segment synonyms
+    expect(searchItems(taggedItems, "중스펙", taggedIndex).map((i) => i.id)).toEqual([
+      "mixed-mid",
+    ]);
+    expect(searchItems(taggedItems, "뉴비", taggedIndex).map((i) => i.id)).toEqual([
+      "buff-newbie",
+    ]);
+    expect(searchItems(taggedItems, "복귀", taggedIndex).map((i) => i.id)).toEqual([
+      "buff-newbie",
+    ]);
+    expect(searchItems(taggedItems, "초보", taggedIndex).map((i) => i.id)).toEqual([
+      "buff-newbie",
+    ]);
+    expect(searchItems(taggedItems, "보스돌이", taggedIndex).map((i) => i.id)).toEqual([
+      "nerf-boss",
+    ]);
+    expect(searchItems(taggedItems, "주보돌이", taggedIndex).map((i) => i.id)).toEqual([
+      "nerf-boss",
+    ]);
+    expect(searchItems(taggedItems, "엔드스펙", taggedIndex).map((i) => i.id)).toEqual([
+      "neutral-high",
+    ]);
+
+    // Pure-choseong shortcuts
+    expect(searchItems(taggedItems, "ㄴㅍ", taggedIndex).map((i) => i.id)).toEqual([
+      "nerf-boss",
+      "bow-nerf",
+    ]);
+    expect(searchItems(taggedItems, "ㅂㅍ", taggedIndex).map((i) => i.id)).toEqual([
+      "buff-newbie",
+    ]);
+    expect(searchItems(taggedItems, "ㄴㅂ", taggedIndex).map((i) => i.id)).toEqual([
+      "buff-newbie",
+    ]);
+    expect(searchItems(taggedItems, "ㅁㄹㅇ", taggedIndex).map((i) => i.id)).toEqual([
+      "buff-newbie",
+    ]);
+
+    // Multi-token AND queries combining synonyms and choseong shortcuts
+    expect(searchItems(taggedItems, "뉴비 버프", taggedIndex).map((i) => i.id)).toEqual([
+      "buff-newbie",
+    ]);
+    expect(searchItems(taggedItems, "보스돌이 너프", taggedIndex).map((i) => i.id)).toEqual([
+      "nerf-boss",
+    ]);
+    expect(searchItems(taggedItems, "보마 너프", taggedIndex).map((i) => i.id)).toEqual([
+      "bow-nerf",
+    ]);
+    expect(searchItems(taggedItems, "ㄴㅂ ㅂㅍ", taggedIndex).map((i) => i.id)).toEqual([
+      "buff-newbie",
+    ]);
+    expect(searchItems(taggedItems, "ㅂㅁ ㄴㅍ", taggedIndex).map((i) => i.id)).toEqual([
+      "bow-nerf",
+    ]);
+  });
+
+  it("ranks literal 버프 prose hits above 상향 persona_impacts synonym hits", () => {
+    const mixedBuffItems = [
+      makeItem({
+        id: "impact-only",
+        title: "사냥 경험치 조정",
+        summary: "사냥 효율이 올라갑니다.",
+        persona_impacts: [
+          {
+            group: "all",
+            impact: "buff",
+            reason: "전반적인 경험치 획득량 증가",
+          },
+        ],
+      }),
+      makeItem({
+        id: "literal-summary",
+        title: "파티 스킬 개편",
+        summary: "공용 버프 지속시간이 연장됩니다.",
+      }),
+      makeItem({
+        id: "literal-title",
+        title: "버프 프리저 시스템 개선",
+        summary: "편의성이 개선됩니다.",
+      }),
+    ];
+    const mixedIndex = buildSearchIndex(makePatch(mixedBuffItems), new Map());
+
+    expect(searchItems(mixedBuffItems, "버프", mixedIndex).map((i) => i.id)).toEqual([
+      "literal-title",
+      "literal-summary",
+      "impact-only",
+    ]);
+  });
+
   it("exposes JOB_ALIASES as a null-prototype dictionary", () => {
     expect(Object.getPrototypeOf(JOB_ALIASES)).toBeNull();
     expect(JOB_ALIASES["constructor"]).toBeUndefined();
