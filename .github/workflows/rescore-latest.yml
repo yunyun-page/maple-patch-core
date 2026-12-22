@@ -141,4 +141,15 @@ jobs:
         run: npm ci
 
       - name: Verify live deployment
-        run: npm run verify:live -- --sha "${{ needs.rescore.outputs.sha }}" --server "${{ needs.rescore.outputs.server }}" --patch-id "${{ needs.rescore.outputs.patch_ids }}"
+        env:
+          DEPLOY_OUTDATED: ${{ needs.deploy.outputs.outdated }}
+          DEPLOY_SHA: ${{ needs.rescore.outputs.sha }}
+          DEPLOY_SERVER: ${{ needs.rescore.outputs.server }}
+          DEPLOY_PATCH_IDS: ${{ needs.rescore.outputs.patch_ids }}
+        run: |
+          ARGS=(--sha "$DEPLOY_SHA" --server "$DEPLOY_SERVER" --patch-id "$DEPLOY_PATCH_IDS")
+          if [ "$DEPLOY_OUTDATED" = "true" ]; then
+            echo "[verify] 선행 deploy가 낡은 ref로 건너뛰어졌습니다(outdated=true). 후속 배포 반영을 기다리기 위해 검증 대기 예산을 180초로 연장합니다."
+            ARGS+=(--max-attempts 13 --interval-seconds 15)
+          fi
+          npm run verify:live -- "${ARGS[@]}"

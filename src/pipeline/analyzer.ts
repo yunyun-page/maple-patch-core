@@ -1446,23 +1446,29 @@ function validatePass1Patch(
   options: AnalyzePatchOptions,
 ): ValidationResult {
   const stripped = stripNullOptionalFields(parsedJson);
-  const merged =
-    stripped && typeof stripped === "object" && !Array.isArray(stripped)
-      ? {
-          ...(stripped as Record<string, unknown>),
-          id: options.patchId,
-          version: options.version,
-          server: options.server,
-          sourceUrl: options.sourceUrl,
-          ...(options.sourceNotices?.length
-            ? { sourceNotices: options.sourceNotices }
-            : {}),
-          publishedAt: options.publishedAt,
-          ...(options.updatedAt ? { updatedAt: options.updatedAt } : {}),
-          ...(options.periodEnd ? { periodEnd: options.periodEnd } : {}),
-          previousVersionId: options.previousVersionId ?? null,
-        }
-      : stripped;
+  let merged: unknown = stripped;
+  if (stripped && typeof stripped === "object" && !Array.isArray(stripped)) {
+    const {
+      sourceNotices: _llmSourceNotices,
+      updatedAt: _llmUpdatedAt,
+      periodEnd: _llmPeriodEnd,
+      ...rest
+    } = stripped as Record<string, unknown>;
+    merged = {
+      ...rest,
+      id: options.patchId,
+      version: options.version,
+      server: options.server,
+      sourceUrl: options.sourceUrl,
+      ...(options.sourceNotices?.length
+        ? { sourceNotices: options.sourceNotices }
+        : {}),
+      publishedAt: options.publishedAt,
+      updatedAt: options.updatedAt || options.publishedAt,
+      ...(options.periodEnd ? { periodEnd: options.periodEnd } : {}),
+      previousVersionId: options.previousVersionId ?? null,
+    };
+  }
   return validateAndNormalizePatch(merged);
 }
 
