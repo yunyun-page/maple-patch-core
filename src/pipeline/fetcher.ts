@@ -1389,7 +1389,6 @@ export interface TestworldNoticeLink {
 const TESTWORLD_NON_PATCH_RE =
   /감사|테스터\s*보상|보상\s*지급|당첨|선정|설문|점검\s*안내|오픈\s*안내|종료\s*안내/;
 const TESTWORLD_PATCH_KEYWORD_RE = /릴리즈|업데이트|패치|마이너/;
-const TESTWORLD_VERSION_RE = /\d+\.\d+\.\d+(?:\(\d+\))?/;
 const TESTWORLD_PERIOD_TITLE_RE = /운영\s*기간/;
 const TESTWORLD_PERIOD_RANGE_RE =
   /(20\d{2})[.\-/](\d{1,2})[.\-/](\d{1,2})(?:\([^)]*\))?\s*[~–-]\s*(?:(20\d{2})[.\-/])?(\d{1,2})[.\-/](\d{1,2})/;
@@ -1428,7 +1427,7 @@ export function extractTestworldOperationPeriod(
 export function isTestworldPatchNoticeTitle(title: string): boolean {
   const trimmed = title.trim();
   if (!trimmed) return false;
-  if (!TESTWORLD_VERSION_RE.test(trimmed)) return false;
+  if (!extractVersionFromTitle(trimmed)) return false;
   if (TESTWORLD_NON_PATCH_RE.test(trimmed)) return false;
   return TESTWORLD_PATCH_KEYWORD_RE.test(trimmed);
 }
@@ -1459,7 +1458,7 @@ function parseTestworldMainHtml(
       }
     }
     if (!isTestworldPatchNoticeTitle(title)) return;
-    const version = title.match(TESTWORLD_VERSION_RE)?.[0];
+    const version = extractVersionFromTitle(title);
     if (version) notices.push({ url, title, version });
   });
 
@@ -1518,7 +1517,7 @@ export async function fetchLatestTestworldNotice(
       const normalizedUrl = prev.url.replace(/\/+$/, "");
       if (seenUrls.has(normalizedUrl)) continue;
       if (!isTestworldPatchNoticeTitle(prev.title)) continue;
-      const prevVersion = prev.title.match(TESTWORLD_VERSION_RE)?.[0];
+      const prevVersion = extractVersionFromTitle(prev.title);
       if (prevVersion && prevVersion !== latestVersion) continue;
       seenUrls.add(normalizedUrl);
       notices.push({

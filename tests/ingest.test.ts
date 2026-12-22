@@ -2,11 +2,16 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import {
+  comparePatchRecency,
+  resolvePatchLifecycle,
+} from "@/lib/patchCycle";
 import type { PatchIndexEntry } from "@/lib/schema";
 import {
   GameMaintenanceError,
   fetchLivePatchNoticeWithFallback,
 } from "@/pipeline/fetcher";
+import { extractVersionFromTitle } from "@/pipeline/nexonApi";
 import {
   acquireNoticeForIngest,
   assertNoItemCountRegression,
@@ -1050,5 +1055,231 @@ describe("ingest previous-version comparison resolution", () => {
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("base-version unification for minor hotfix ingestion", () => {
+  async function withTempDirs(
+    fn: (dirs: { rawDir: string; patchesDir: string }) => Promise<void>,
+  ) {
+    const base = await mkdtemp(path.join(os.tmpdir(), "maple-ingest-minor-"));
+    const rawDir = path.join(base, "raw");
+    const patchesDir = path.join(base, "patches");
+    await import("node:fs/promises").then(async ({ mkdir }) => {
+      await mkdir(rawDir, { recursive: true });
+      await mkdir(patchesDir, { recursive: true });
+    });
+    try {
+      await fn({ rawDir, patchesDir });
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  }
+
+  it("loads preserved 1.2.209 sibling notices from 1.2.209-test.meta.json when a 1.2.209(2) hotfix arrives on testworld", async () => {
+    await withTempDirs(async ({ rawDir, patchesDir }) => {
+      await writeFile(
+        path.join(rawDir, "1.2.209-test.meta.json"),
+        JSON.stringify({
+          patchId: "1.2.209-test",
+          publishedAt: "2026-12-12",
+          sourceNotices: [
+            {
+              title: "수정 클라이언트 1.2.209 릴리즈(이벤트)",
+              url: "https://maplestory.nexon.com/testworld/news/all/211",
+            },
+            {
+              title: "클라이언트 1.2.209 릴리즈(메카닉 리마스터)",
+              url: "https://maplestory.nexon.com/testworld/news/all/209",
+            },
+          ],
+        }),
+        "utf-8",
+      );
+
+      const listHtml = `
+        <div class="test_world_list01">
+          <ul>
+            <li><a href="/testworld/news/all/214">[패치완료] 12/15(화) ver1.2.209(2) 패치</a></li>
+            <li><a href="/testworld/news/all/211">수정 클라이언트 1.2.209 릴리즈(이벤트)</a></li>
+          </ul>
+        </div>
+      `;
+      const mockFetch = vi.fn<typeof fetch>(async (input) => {
+        const url = String(input);
+        if (url.endsWith("/testworld/main")) {
+          return new Response(listHtml, { status: 200 });
+        }
+        const id = url.split("/").at(-1);
+        const dateStr = id === "214" ? "2026.12.15" : "2026.12.12";
+        return new Response(
+          `<div class="contents_wrap"><div class="qs_info_wrap"><p class="last">${dateStr}</p></div><div class="new_board_con"><h1>클라이언트 1.2.209</h1><p>본문 ${id}</p></div></div>`,
+          { status: 200 },
+        );
+      });
+
+      const acquired = await acquireNoticeForIngest({
+        args: parseArgs(["--server", "test", "--latest"]),
+        rawDir,
+        patchesDir,
+        fetchImpl: mockFetch,
+      });
+
+      expect(acquired.paused).toBe(false);
+      if (!acquired.paused) {
+        const resolvedVersion = extractVersionFromTitle(acquired.fetched.title);
+        expect(resolvedVersion).toBe("1.2.209");
+        expect(`${resolvedVersion}-test`).toBe("1.2.209-test");
+        expect(acquired.fetched.sourceNotices?.map((n) => n.url)).toEqual([
+          "https://maplestory.nexon.com/testworld/news/all/214",
+          "https://maplestory.nexon.com/testworld/news/all/211",
+          "https://maplestory.nexon.com/testworld/news/all/209",
+        ]);
+        expect(acquired.fetched.bodyText).toContain("본문 214");
+        expect(acquired.fetched.bodyText).toContain("본문 209");
+      }
+    });
+  });
+
+  it("resolves live 1.2.422(2) hotfix notices to 1.2.422-live for pause gating, self-revision diffing, and lifecycle ordering", async () => {
+    await withTempDirs(async ({ rawDir, patchesDir }) => {
+      const entries: PatchIndexEntry[] = [
+        {
+          id: "1.2.422-live",
+          version: "1.2.422",
+          server: "live",
+          title: "클라이언트 1.2.422 업데이트 안내",
+          publishedAt: "2026-12-17",
+          updatedAt: "2026-12-17",
+          totalItems: 30,
+        },
+        {
+          id: "1.2.209-test",
+          version: "1.2.209",
+          server: "test",
+          title: "클라이언트 1.2.209 테스트월드 릴리즈",
+          publishedAt: "2026-12-12",
+          updatedAt: "2026-12-15",
+          periodEnd: "2026-12-17",
+          totalItems: 25,
+        },
+      ];
+      await writeFile(
+        path.join(patchesDir, "index.json"),
+        JSON.stringify(entries),
+        "utf-8",
+      );
+      await writeFile(
+        path.join(rawDir, "1.2.422-live.txt"),
+        "prior 1.2.422 raw snapshot",
+        "utf-8",
+      );
+
+      const liveNoticesWithHotfix = [
+        {
+          title: "클라이언트 1.2.422(2) 업데이트 안내",
+          url: "https://maplestory.nexon.com/news/update/820",
+          notice_id: 820,
+          date: "2026-12-20T15:00+09:00",
+        },
+        {
+          title: "클라이언트 1.2.422 업데이트 안내 (이벤트)",
+          url: "https://maplestory.nexon.com/news/update/819",
+          notice_id: 819,
+          date: "2026-12-17T10:00+09:00",
+        },
+      ];
+      const mockFetch = vi.fn<typeof fetch>(async (input) => {
+        const url = String(input);
+        if (url.endsWith("/notice-update")) {
+          return new Response(
+            JSON.stringify({ update_notice: liveNoticesWithHotfix }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        const id = Number(new URL(url).searchParams.get("notice_id"));
+        const item = liveNoticesWithHotfix.find((n) => n.notice_id === id)!;
+        return new Response(
+          JSON.stringify({
+            title: item.title,
+            url: item.url,
+            contents: `<div class="se-contents"><p>본문 ${id}</p></div>`,
+            date: item.date,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      });
+
+      const acquired = await acquireNoticeForIngest({
+        args: parseArgs(["--server", "live", "--latest"]),
+        rawDir,
+        patchesDir,
+        apiKey: "valid_key",
+        fetchImpl: mockFetch,
+        todayIso: "2026-12-20",
+      });
+
+      expect(acquired.paused).toBe(false);
+      if (!acquired.paused) {
+        const version = extractVersionFromTitle(acquired.fetched.title);
+        expect(version).toBe("1.2.422");
+        const patchId = `${version}-live`;
+        expect(patchId).toBe("1.2.422-live");
+
+        const prevComparison = await resolvePrevComparison({
+          server: "live",
+          patchId,
+          publishedAt: "2026-12-17",
+          noAutoPrev: false,
+          isSelfRevision: true,
+          existingEntries: entries,
+          rawDir,
+          rawPath: path.join(rawDir, `${patchId}.txt`),
+        });
+        expect(prevComparison).toEqual({
+          prevRawText: "prior 1.2.422 raw snapshot",
+          previousVersionId: null,
+          targetId: "1.2.422-live",
+          source: "self-revision",
+        });
+
+        expect(() => assertNoItemCountRegression(30, 5, false)).toThrow(
+          /항목 수 급감 감지/,
+        );
+
+        const updatedEntries: PatchIndexEntry[] = entries.map((e) =>
+          e.id === patchId ? { ...e, updatedAt: "2026-12-20" } : e,
+        );
+        const sorted = [...updatedEntries].sort(comparePatchRecency);
+        expect(sorted[0].id).toBe("1.2.422-live");
+        const lifecycle = resolvePatchLifecycle(
+          sorted[0],
+          updatedEntries,
+          "2026-12-20",
+        );
+        expect(lifecycle.status).toBe("active");
+        expect(lifecycle.isCurrentMainWeek).toBe(true);
+      }
+    });
+  });
+
+  it("preserves explicit manual --version CLI overrides without stripping them", () => {
+    const manualArgs = parseArgs([
+      "--url",
+      "https://maplestory.nexon.com/news/update/820",
+      "--version",
+      "1.2.422.2",
+      "--server",
+      "live",
+    ]);
+    expect(manualArgs.version).toBe("1.2.422.2");
+
+    // Without --version, single-notice minor patch titles resolve to the 3-segment base version
+    expect(
+      extractVersionFromTitle("클라이언트 1.2.422(2) 업데이트 안내"),
+    ).toBe("1.2.422");
+    expect(
+      extractVersionFromTitle("[패치완료] 12/15(화) ver1.2.209(2) 패치"),
+    ).toBe("1.2.209");
   });
 });
