@@ -22,7 +22,10 @@ import {
 import { extractVersionFromTitle } from "@/pipeline/nexonApi";
 import { analyzePatch } from "@/pipeline/analyzer";
 import { rebuildPatchIndexFile } from "@/lib/patchIndex";
-import { shouldPauseLiveSyncDuringTestWeek } from "@/lib/patchCycle";
+import {
+  findPrecedingTestworldPatch,
+  shouldPauseLiveSyncDuringTestWeek,
+} from "@/lib/patchCycle";
 import { PatchIndexSchema, type PatchIndexEntry } from "@/lib/schema";
 
 export interface CliArgs {
@@ -31,6 +34,7 @@ export interface CliArgs {
   version?: string;
   server: "live" | "test";
   prev?: string;
+  noAutoPrev: boolean;
   publishedAt: string;
   dateExplicit: boolean;
   latest: boolean;
@@ -119,6 +123,7 @@ export function parseArgs(argv: string[]): CliArgs {
     version,
     server,
     prev,
+    noAutoPrev: Boolean(map.get("no-auto-prev")),
     publishedAt: dateExplicit
       ? String(map.get("date"))
       : new Date().toISOString().slice(0, 10),
@@ -288,6 +293,97 @@ async function readIfExists(filePath: string): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+export type PrevComparisonSource =
+  | "explicit"
+  | "auto-testworld"
+  | "self-revision"
+  | "none";
+
+export interface ResolvedPrevComparison {
+  prevRawText: string | null;
+  previousVersionId: string | null;
+  targetId: string | null;
+  source: PrevComparisonSource;
+}
+
+/**
+ * 이전 버전 비교 대상을 결정합니다.
+ * 우선순위:
+ * 1) 명시적 --prev
+ * 2) 사후 수정 공지(기존 메타 해시와 다른 경우) → 자기 자신의 직전 원문(data/raw/<patchId>.txt)
+ * 3) 본섭(--server live) 자동 테섭 매칭(--no-auto-prev 미지정 시) → data/raw/<testId>.txt 존재 확인 후 사용
+ * 4) 그 외 → 비교 없음(none)
+ */
+export async function resolvePrevComparison(params: {
+  server: "live" | "test";
+  patchId: string;
+  publishedAt: string;
+  explicitPrev?: string;
+  noAutoPrev: boolean;
+  isSelfRevision: boolean;
+  existingEntries: PatchIndexEntry[];
+  rawDir: string;
+  rawPath: string;
+}): Promise<ResolvedPrevComparison> {
+  if (params.explicitPrev) {
+    const prevRawText = await readIfExists(
+      path.join(params.rawDir, `${params.explicitPrev}.txt`),
+    );
+    return {
+      prevRawText,
+      previousVersionId: params.explicitPrev,
+      targetId: params.explicitPrev,
+      source: "explicit",
+    };
+  }
+
+  if (params.isSelfRevision) {
+    const prevRawText = await readIfExists(params.rawPath);
+    if (prevRawText !== null) {
+      return {
+        prevRawText,
+        previousVersionId: null,
+        targetId: params.patchId,
+        source: "self-revision",
+      };
+    }
+    return {
+      prevRawText: null,
+      previousVersionId: null,
+      targetId: null,
+      source: "none",
+    };
+  }
+
+  if (params.server === "live" && !params.noAutoPrev) {
+    const precedingTest = findPrecedingTestworldPatch({
+      targetLivePatchId: params.patchId,
+      targetLivePublishedAt: params.publishedAt,
+      existingEntries: params.existingEntries,
+    });
+    if (precedingTest && isSafeId(precedingTest.id)) {
+      const prevRawText = await readIfExists(
+        path.join(params.rawDir, `${precedingTest.id}.txt`),
+      );
+      if (prevRawText !== null) {
+        return {
+          prevRawText,
+          previousVersionId: precedingTest.id,
+          targetId: precedingTest.id,
+          source: "auto-testworld",
+        };
+      }
+    }
+  }
+
+  return {
+    prevRawText: null,
+    previousVersionId: null,
+    targetId: null,
+    source: "none",
+  };
 }
 
 /** 임시 파일에 쓴 뒤 rename해 중간에 깨진 JSON이 남지 않게 합니다. */
@@ -550,7 +646,7 @@ async function main() {
   if (args.url) validateNoticeUrlForServer(args.url, args.server);
   if (!args.url && !args.file && !args.latest && args.noticeId === undefined) {
     throw new Error(
-      "사용법: npm run ingest -- (--latest | --notice-id <ID> | --url <URL> | --file <PATH>) [--version <1.2.421>] [--server live|test] [--prev <id>] [--crawl] [--force] [--dry-run]",
+      "사용법: npm run ingest -- (--latest | --notice-id <ID> | --url <URL> | --file <PATH>) [--version <1.2.421>] [--server live|test] [--prev <id>] [--no-auto-prev] [--crawl] [--force] [--dry-run]",
     );
   }
 
@@ -679,10 +775,12 @@ async function main() {
     `[ingest] 수집 완료: ${patchId} (source=${fetched.source ?? "unknown"}, publishedAt=${publishedAt}, updatedAt=${updatedAt})`,
   );
 
+  const existingEntries =
+    args.server === "live" ? await loadPatchIndexEntries(patchesDir) : [];
+
   // 테섭 메인 패치 주간이 진행 중일 때는 이전 본섭 패치의 자동 갱신을 정지합니다.
   // (새 본섭 정식 패치가 올라오거나 --force / --url / --file 지정 시에는 정상 진행)
   if (args.server === "live" && !args.file && !args.url) {
-    const existingEntries = await loadPatchIndexEntries(patchesDir);
     const pauseCheck = shouldPauseLiveSyncDuringTestWeek({
       fetchedLivePatchId: patchId,
       fetchedLivePublishedAt: publishedAt,
@@ -760,13 +858,26 @@ async function main() {
     }
   }
 
-  let prevRawText: string | null = null;
-  if (args.prev) {
-    prevRawText = await readIfExists(path.join(rawDir, `${args.prev}.txt`));
-  } else if (existingMetaRaw && existingSha256 && existingSha256 !== fetched.sha256) {
-    // Same patch revised after publication: diff against its own prior raw snapshot
-    prevRawText = await readIfExists(rawPath);
-  }
+  const isSelfRevision = Boolean(
+    existingMetaRaw && existingSha256 && existingSha256 !== fetched.sha256,
+  );
+  const prevComparison = await resolvePrevComparison({
+    server: args.server,
+    patchId,
+    publishedAt,
+    explicitPrev: args.prev,
+    noAutoPrev: args.noAutoPrev,
+    isSelfRevision,
+    existingEntries,
+    rawDir,
+    rawPath,
+  });
+  const prevComparisonSummary = prevComparison.targetId
+    ? `\`${prevComparison.targetId}\` (\`${prevComparison.source}\`)`
+    : `없음 (\`${prevComparison.source}\`)`;
+  console.log(
+    `[ingest] 이전 버전 비교 대상: ${prevComparison.targetId ?? "없음"} (source=${prevComparison.source})`,
+  );
 
   const metaPayload: Record<string, unknown> = {
     patchId,
@@ -800,6 +911,7 @@ async function main() {
           `\`${fetched.source ?? "unknown"}\`${fetched.noticeId ? ` (notice_id: \`${fetched.noticeId}\`)` : ""}`,
         ],
         ["본문 길이", `${fetched.bodyText.length.toLocaleString("en-US")}자`],
+        ["이전 버전 비교", prevComparisonSummary],
         ["SHA-256", `\`${fetched.sha256.slice(0, 12)}\``],
       ]),
     );
@@ -819,8 +931,8 @@ async function main() {
     publishedAt,
     updatedAt,
     ...(periodEnd ? { periodEnd } : {}),
-    prevRawText,
-    previousVersionId: args.prev ?? null,
+    prevRawText: prevComparison.prevRawText,
+    previousVersionId: prevComparison.previousVersionId,
     revisionNotes: fetched.revisionNotes,
     model: args.model,
   });
@@ -888,6 +1000,7 @@ async function main() {
         `\`${fetched.source ?? "unknown"}\`${fetched.noticeId ? ` (notice_id: \`${fetched.noticeId}\`)` : ""}`,
       ],
       ["원문 링크", fetched.sourceUrl],
+      ["이전 버전 비교", prevComparisonSummary],
       [
         "사용 모델",
         `\`${llm.provider ?? "gemini"}\` / \`${llm.requestedModel}\` (응답: \`${llm.modelVersion ?? "unknown"}\`, \`${llm.tier}\` — ${llm.routingReason})`,

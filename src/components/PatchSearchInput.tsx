@@ -32,7 +32,7 @@ export function PatchSearchInput({
 
   return (
     <div className="flex items-center gap-2">
-      <div className="relative w-full sm:w-52 lg:w-60">
+      <div className="relative w-full sm:w-56 lg:w-[220px] xl:w-[260px]">
         <Search
           aria-hidden="true"
           className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]"
@@ -43,9 +43,9 @@ export function PatchSearchInput({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="제목·내용 검색"
+          placeholder="제목·직업·스킬·보상 검색"
           aria-label="패치 항목 검색"
-          className="h-9 w-full rounded-lg border border-[var(--line)] bg-[var(--bg-inset)] pl-9 pr-8 text-sm ui-ink outline-none placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:shadow-[0_0_0_2px_var(--accent-glow)] [&::-webkit-search-cancel-button]:hidden"
+          className="h-9 w-full rounded-lg border border-[var(--border-strong)]/70 bg-[var(--bg-surface)] pl-9 pr-9 text-sm ui-ink outline-none placeholder:text-[var(--ink-muted)] transition-colors focus:border-[var(--accent-vivid)] focus:shadow-[0_0_0_2px_var(--accent-glow)] [&::-webkit-search-cancel-button]:hidden"
         />
         {hasQuery ? (
           <button
@@ -55,14 +55,14 @@ export function PatchSearchInput({
               onChange("");
               inputRef?.current?.focus();
             }}
-            className="absolute right-1.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--pill-bg)] hover:text-[var(--ink-primary)]"
+            className="absolute right-1.5 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--pill-bg)] hover:text-[var(--ink-primary)]"
           >
             <X className="h-3.5 w-3.5" />
           </button>
         ) : (
           <kbd
             aria-hidden="true"
-            className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 rounded border border-[var(--line)] px-1.5 py-0.5 text-[10px] leading-none ui-ink-muted sm:block"
+            className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 rounded border border-[var(--line)] bg-[var(--pill-bg)] px-1.5 py-0.5 text-[11px] font-semibold leading-none ui-ink-sub sm:block"
           >
             /
           </kbd>
@@ -72,7 +72,7 @@ export function PatchSearchInput({
         <span
           role="status"
           aria-live="polite"
-          className="shrink-0 text-xs tabular-nums ui-ink-muted"
+          className="shrink-0 text-xs font-semibold tabular-nums ui-ink-sub"
         >
           {resultCount}건
         </span>

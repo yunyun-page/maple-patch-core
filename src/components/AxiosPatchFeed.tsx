@@ -1,3 +1,4 @@
+import { LayoutGrid, PanelLeft } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LG_MEDIA_QUERY, useMediaQuery } from "@/hooks/useMediaQuery";
 import { rankPatchItems } from "@/algorithms/ranking";
@@ -19,6 +20,7 @@ import {
 } from "@/lib/viewStateRestore";
 import type { PatchIndexEntry, PatchSummary } from "@/lib/schema";
 import { closeHeaderMenus } from "@/scripts/headerMenus";
+import { AccessibleScrollPane } from "./AccessibleScrollPane";
 import { AxiosStoryItem } from "./AxiosStoryItem";
 import {
   CategoryFilterStrip,
@@ -616,62 +618,80 @@ export function AxiosPatchFeed({
       <section
         className={
           showSplitPane
-            ? "shrink-0 py-2.5"
-            : "space-y-3 pb-5"
+            ? "shrink-0 pt-2.5 pb-2.5"
+            : "pb-3"
         }
       >
-        {showSplitPane ? (
-          <h1 className="sr-only">{patch.title}</h1>
-        ) : (
-          <>
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-3 text-xs">
-          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-y-1 sm:gap-x-2 tabular-nums ui-ink-muted">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[var(--accent)] font-semibold whitespace-nowrap">
-                v{patch.version} · {patch.server === "live" ? "LIVE" : "TEST"}
-              </span>
-            </div>
-            <span className="hidden sm:inline" aria-hidden="true">
-              /
-            </span>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs">
-              <span className="whitespace-nowrap">적용일 {patch.publishedAt}</span>
-              {displayUpdatedAt !== patch.publishedAt && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="whitespace-nowrap">
-                    수정 반영 {displayUpdatedAt}
+        <div
+          className="masthead-collapsible"
+          data-collapsed={showSplitPane ? "true" : "false"}
+        >
+          <div className="masthead-collapsible-inner space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 text-xs">
+              <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-y-1 sm:gap-x-2.5 tabular-nums ui-ink-muted">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] text-[var(--badge-highlight-ink)] font-bold whitespace-nowrap">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-vivid)]" aria-hidden="true" />
+                    v{patch.version} · {patch.server === "live" ? "LIVE" : "TEST"}
                   </span>
-                </>
-              )}
-            </div>
-          </div>
-          <div className="hidden sm:flex flex-wrap justify-end gap-x-2 gap-y-1">
-            {(patch.sourceNotices?.length
-              ? patch.sourceNotices
-              : patch.sourceUrl
-                ? [{ title: "공식 원문", url: patch.sourceUrl }]
-                : []
-            ).map((notice) => (
-              <a
-                key={notice.url}
-                href={notice.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="footer-ghost-btn text-xs font-medium shrink-0"
-                title={notice.title}
+                </div>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs ui-ink-sub">
+                  <span className="whitespace-nowrap">적용일 {patch.publishedAt}</span>
+                  {displayUpdatedAt !== patch.publishedAt && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="whitespace-nowrap">
+                        수정 반영 {displayUpdatedAt}
+                      </span>
+                    </>
+                  )}
+                  {lifecycle && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span
+                        className={`font-bold whitespace-nowrap ${
+                          lifecycle.status === "active"
+                            ? "text-[var(--tone-positive)]"
+                            : lifecycle.status === "live_standing"
+                              ? "text-[var(--accent)]"
+                              : "ui-ink-muted"
+                        }`}
+                      >
+                        {lifecycle.badgeLabel}
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+              <div
+                className="hidden sm:flex flex-wrap items-center justify-end gap-1.5"
+                inert={showSplitPane ? true : undefined}
               >
-                {notice.title} ↗
-              </a>
-            ))}
+                {(patch.sourceNotices?.length
+                  ? patch.sourceNotices
+                  : patch.sourceUrl
+                    ? [{ title: "공식 원문", url: patch.sourceUrl }]
+                    : []
+                ).map((notice) => (
+                  <a
+                    key={notice.url}
+                    href={notice.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--line)] bg-[var(--bg-surface)] hover:border-[var(--accent-vivid)] hover:text-[var(--accent)] text-xs font-medium ui-ink-sub shrink-0 transition-colors"
+                    title={notice.title}
+                  >
+                    {notice.title} ↗
+                  </a>
+                ))}
+              </div>
+            </div>
+
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-[-0.02em] ui-ink leading-[1.3] ko-heading">
+              {patch.title}
+            </h1>
           </div>
         </div>
-
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-[-0.02em] ui-ink leading-[1.3] ko-heading">
-          {patch.title}
-        </h1>
-          </>
-        )}
 
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <CategoryFilterStrip
@@ -679,13 +699,50 @@ export function AxiosPatchFeed({
             counts={categoryCounts}
             onCategoryChange={handleCategoryChange}
           />
-          <div className="ml-auto w-full sm:w-auto">
+          <div className="ml-auto flex w-full sm:w-auto items-center gap-2">
             <PatchSearchInput
               value={query}
               onChange={handleQueryChange}
               resultCount={hasQuery ? visibleItems.length : null}
               inputRef={searchInputRef}
             />
+            <div
+              className="hidden lg:inline-flex h-9 items-center rounded-lg border border-[var(--line)] bg-[var(--bg-inset-soft)] p-0.5 shrink-0"
+              role="group"
+              aria-label="보기 방식 전환"
+            >
+              <button
+                type="button"
+                aria-pressed={!showSplitPane}
+                onClick={handleCloseModal}
+                className={`inline-flex h-full items-center gap-1.5 px-2.5 rounded-md text-xs transition-colors cursor-pointer ${
+                  !showSplitPane
+                    ? "bg-[var(--bg-surface)] font-bold text-[var(--accent)] shadow-xs"
+                    : "font-medium ui-ink-sub hover:ui-ink"
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>카드 그리드</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={showSplitPane}
+                onClick={() => {
+                  if (showSplitPane) return;
+                  if (slides[0]) {
+                    goToSlide(0);
+                  }
+                }}
+                className={`inline-flex h-full items-center gap-1.5 px-2.5 rounded-md text-xs transition-colors cursor-pointer ${
+                  showSplitPane
+                    ? "bg-[var(--bg-surface)] font-bold text-[var(--accent)] shadow-xs"
+                    : "font-medium ui-ink-sub hover:ui-ink"
+                }`}
+              >
+                <PanelLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>분할 보기</span>
+              </button>
+            </div>
           </div>
         </div>
       </section>
@@ -694,20 +751,11 @@ export function AxiosPatchFeed({
           Otherwise: full-width Patch Overview + story grid; the mobile
           deck modal below remains the detail surface under `lg`. */}
       {isDesktopDetailOpen && currentSlide ? (
-        <div className="flex min-h-0 flex-1 pt-1">
+        <div className="view-surface-enter flex min-h-0 flex-1 pt-1">
           <aside
             aria-label="패치 항목 목록"
             className="relative flex w-[348px] shrink-0 min-h-0"
           >
-            <div className="pointer-events-auto absolute -left-3 top-0 bottom-0 flex w-3">
-              <RailScrollSlider
-                scrollRef={railScrollRef}
-                metrics={railMetrics}
-                ariaLabel="패치 항목 목록 스크롤"
-                controlsId="detail-rail-list"
-                className="rail-slider-edge-right"
-              />
-            </div>
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               {slides[0]?.type === "overview" && (
                 <button
@@ -717,36 +765,54 @@ export function AxiosPatchFeed({
                   aria-current={overviewOpen || undefined}
                   onClick={() => goToSlide(0)}
                   className={`group relative flex h-[66px] w-full shrink-0 cursor-pointer flex-col justify-between overflow-hidden rounded-none pl-3 pr-4 py-2.5 text-left rail-pinned-header ${
-                    overviewOpen ? "rail-card-active" : "rail-card"
+                    overviewOpen ? "rail-card-active" : ""
                   }`}
                 >
                   <div className="flex h-5 shrink-0 items-center justify-between gap-2">
-                    <span className="inline-flex shrink-0 whitespace-nowrap items-center px-2 py-0.5 rounded bg-[var(--pill-bg)] text-[11px] font-semibold tracking-[-0.01em] text-[var(--pill-ink)]">
-                      패치 전체 요약
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      {overviewOpen && (
+                        <span
+                          className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent-vivid)]"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="inline-flex shrink-0 whitespace-nowrap items-center px-2 py-0.5 rounded border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] text-[11px] font-bold tracking-[-0.01em] text-[var(--badge-highlight-ink)]">
+                        패치 전체 요약
+                      </span>
                     </span>
                     <span className="shrink-0 text-[11px] tabular-nums ui-ink-muted">
                       v{patch.version} · {sortedAll.length}개
                     </span>
                   </div>
                   <span
-                    className={`mt-1.5 block truncate text-[0.9375rem] font-semibold leading-[1.35] tracking-[-0.02em] ${
+                    className={`mt-1.5 block truncate text-[0.9375rem] leading-[1.35] tracking-[-0.02em] ${
                       overviewOpen
-                        ? "ui-ink"
-                        : "ui-ink-sub group-hover:ui-ink"
+                        ? "ui-ink font-bold"
+                        : "ui-ink-sub font-semibold group-hover:ui-ink"
                     }`}
                   >
                     {patch.title}
                   </span>
                 </button>
               )}
-              <div
-                id="detail-rail-list"
-                ref={railScrollRef}
-                onScroll={syncRailMetrics}
-                data-fade-top={railMetrics.fadeTop ? "true" : "false"}
-                data-fade-bottom={railMetrics.fadeBottom ? "true" : "false"}
-                className="rail-list-fade modal-scroll-hidden min-h-0 flex-1 overflow-y-auto overscroll-contain [scroll-behavior:auto]"
-              >
+              <div className="relative flex min-h-0 flex-1">
+                <div className="pointer-events-auto absolute -left-3 top-0 bottom-0 flex w-3">
+                  <RailScrollSlider
+                    scrollRef={railScrollRef}
+                    metrics={railMetrics}
+                    ariaLabel="패치 항목 목록 스크롤"
+                    controlsId="detail-rail-list"
+                    className="rail-slider-edge-right"
+                  />
+                </div>
+                <div
+                  id="detail-rail-list"
+                  ref={railScrollRef}
+                  onScroll={syncRailMetrics}
+                  data-fade-top={railMetrics.fadeTop ? "true" : "false"}
+                  data-fade-bottom={railMetrics.fadeBottom ? "true" : "false"}
+                  className="rail-list-fade modal-scroll-hidden min-h-0 flex-1 overflow-y-auto overscroll-contain [scroll-behavior:auto]"
+                >
                 <div className="pb-12">
                   {slides.map((slide) => {
                     if (slide.type === "overview") return null;
@@ -772,23 +838,22 @@ export function AxiosPatchFeed({
                   })}
                 </div>
               </div>
+              </div>
             </div>
           </aside>
           <div className="rail-vertical-divider" aria-hidden="true" />
 
           <div className="relative flex min-h-0 min-w-0 flex-1 pl-3 sm:pl-4">
-            <section
-              className="flex min-h-0 min-w-0 flex-1 overflow-hidden"
-              aria-labelledby={currentSlide.labelledBy}
-            >
-              <div
+            <section className="accessible-scroll-pane-host flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl">
+              <AccessibleScrollPane
                 id="detail-body-scroll"
                 ref={detailScrollRef}
-                tabIndex={-1}
+                labelledBy={currentSlide.labelledBy}
+                hasOverflow={detailMetrics.visible}
                 onScroll={syncDetailMetrics}
                 data-fade-top={detailMetrics.fadeTop ? "true" : "false"}
                 data-fade-bottom={detailMetrics.fadeBottom ? "true" : "false"}
-                className="rail-scroll-mask modal-scroll-hidden min-h-0 flex-1 overflow-y-auto overscroll-contain outline-none [scroll-behavior:auto]"
+                className="rail-scroll-mask modal-scroll-hidden min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-xl [scroll-behavior:auto]"
               >
                 <div className="min-w-0 pb-12">
                   <div className="px-5 sm:px-8 pt-5 sm:pt-7 pb-0">
@@ -796,7 +861,7 @@ export function AxiosPatchFeed({
                   </div>
                   {currentSlide.body}
                 </div>
-              </div>
+              </AccessibleScrollPane>
             </section>
             <div className="pointer-events-auto absolute -right-3 top-0 bottom-0 flex w-3">
               <RailScrollSlider
@@ -810,7 +875,7 @@ export function AxiosPatchFeed({
           </div>
         </div>
       ) : (
-        <>
+        <div className="view-surface-enter space-y-6">
           {/* Main Feed: Top full-width Patch Overview + 1–3 col uniform story grid */}
           {category === "all" && !hasQuery && (
             <PatchOverviewCard
@@ -865,7 +930,7 @@ export function AxiosPatchFeed({
               ))
             )}
           </section>
-        </>
+        </div>
       )}
 
       {/* Unified Directional 5-Slot Card Deck Modal (Overview + Detail Items).

@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import type { PatchIndexEntry } from "@/lib/schema";
 import {
   GameMaintenanceError,
   fetchLivePatchNoticeWithFallback,
@@ -13,6 +14,7 @@ import {
   evaluateCloudflareRecovery,
   normalizeCloudflareBlockState,
   parseArgs,
+  resolvePrevComparison,
   shouldDeferForMaintenance,
   validateNoticeUrlForServer,
 } from "../scripts/ingest";
@@ -34,6 +36,13 @@ describe("ingest CLI argument validation", () => {
     expect(args.prev).toBe("1.2.420-live");
     expect(args.publishedAt).toBe("2026-11-19");
     expect(args.dateExplicit).toBe(true);
+    expect(args.noAutoPrev).toBe(false);
+  });
+
+  it("parses --no-auto-prev flag", () => {
+    const args = parseArgs(["--latest", "--server", "live", "--no-auto-prev"]);
+    expect(args.noAutoPrev).toBe(true);
+    expect(args.prev).toBeUndefined();
   });
 
   it("rejects path-traversal prev ids and malformed versions/dates", () => {
@@ -545,5 +554,226 @@ describe("acquireNoticeForIngest two-stage live pause gate", () => {
         });
       }
     });
+  });
+});
+
+describe("ingest previous-version comparison resolution", () => {
+  const makeEntry = (
+    id: string,
+    server: "live" | "test",
+    publishedAt: string,
+    periodEnd?: string,
+  ): PatchIndexEntry => ({
+    id,
+    version: id.replace(/-(live|test)$/, ""),
+    server,
+    title: id,
+    publishedAt,
+    updatedAt: publishedAt,
+    ...(periodEnd ? { periodEnd } : {}),
+    totalItems: 10,
+  });
+
+  it("auto-resolves preceding testworld patch for live runs when raw snapshot exists", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "maple-ingest-prev-"));
+    try {
+      await writeFile(
+        path.join(tmpDir, "1.2.209-test.txt"),
+        "testworld raw snapshot",
+        "utf-8",
+      );
+      const entries = [
+        makeEntry("1.2.421-live", "live", "2026-11-19"),
+        makeEntry("1.2.209-test", "test", "2026-12-13", "2026-12-17"),
+      ];
+
+      const resolved = await resolvePrevComparison({
+        server: "live",
+        patchId: "1.2.422-live",
+        publishedAt: "2026-12-17",
+        noAutoPrev: false,
+        isSelfRevision: false,
+        existingEntries: entries,
+        rawDir: tmpDir,
+        rawPath: path.join(tmpDir, "1.2.422-live.txt"),
+      });
+
+      expect(resolved).toEqual({
+        prevRawText: "testworld raw snapshot",
+        previousVersionId: "1.2.209-test",
+        targetId: "1.2.209-test",
+        source: "auto-testworld",
+      });
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("prioritizes explicit --prev over auto-testworld and self-revision", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "maple-ingest-prev-"));
+    try {
+      await writeFile(
+        path.join(tmpDir, "1.2.208-test.txt"),
+        "explicit prev raw",
+        "utf-8",
+      );
+      await writeFile(
+        path.join(tmpDir, "1.2.209-test.txt"),
+        "auto test raw",
+        "utf-8",
+      );
+      await writeFile(
+        path.join(tmpDir, "1.2.422-live.txt"),
+        "self live raw",
+        "utf-8",
+      );
+      const entries = [
+        makeEntry("1.2.421-live", "live", "2026-11-19"),
+        makeEntry("1.2.209-test", "test", "2026-12-13"),
+      ];
+
+      const resolved = await resolvePrevComparison({
+        server: "live",
+        patchId: "1.2.422-live",
+        publishedAt: "2026-12-17",
+        explicitPrev: "1.2.208-test",
+        noAutoPrev: true,
+        isSelfRevision: true,
+        existingEntries: entries,
+        rawDir: tmpDir,
+        rawPath: path.join(tmpDir, "1.2.422-live.txt"),
+      });
+
+      expect(resolved).toEqual({
+        prevRawText: "explicit prev raw",
+        previousVersionId: "1.2.208-test",
+        targetId: "1.2.208-test",
+        source: "explicit",
+      });
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves self-revision diffing against data/raw/<patchId>.txt when an existing live patch changes hash", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "maple-ingest-prev-"));
+    try {
+      await writeFile(
+        path.join(tmpDir, "1.2.209-test.txt"),
+        "testworld raw",
+        "utf-8",
+      );
+      await writeFile(
+        path.join(tmpDir, "1.2.422-live.txt"),
+        "prior live raw",
+        "utf-8",
+      );
+      const entries = [
+        makeEntry("1.2.422-live", "live", "2026-12-17"),
+        makeEntry("1.2.209-test", "test", "2026-12-13"),
+        makeEntry("1.2.421-live", "live", "2026-11-19"),
+      ];
+
+      const resolved = await resolvePrevComparison({
+        server: "live",
+        patchId: "1.2.422-live",
+        publishedAt: "2026-12-17",
+        noAutoPrev: false,
+        isSelfRevision: true,
+        existingEntries: entries,
+        rawDir: tmpDir,
+        rawPath: path.join(tmpDir, "1.2.422-live.txt"),
+      });
+
+      expect(resolved).toEqual({
+        prevRawText: "prior live raw",
+        previousVersionId: null,
+        targetId: "1.2.422-live",
+        source: "self-revision",
+      });
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("falls back safely to none when the preceding testworld raw file is missing", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "maple-ingest-prev-"));
+    try {
+      const entries = [
+        makeEntry("1.2.421-live", "live", "2026-11-19"),
+        makeEntry("1.2.209-test", "test", "2026-12-13"),
+      ];
+
+      const resolved = await resolvePrevComparison({
+        server: "live",
+        patchId: "1.2.422-live",
+        publishedAt: "2026-12-17",
+        noAutoPrev: false,
+        isSelfRevision: false,
+        existingEntries: entries,
+        rawDir: tmpDir,
+        rawPath: path.join(tmpDir, "1.2.422-live.txt"),
+      });
+
+      expect(resolved).toEqual({
+        prevRawText: null,
+        previousVersionId: null,
+        targetId: null,
+        source: "none",
+      });
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("skips automatic testworld pairing when --no-auto-prev is set or server is test", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "maple-ingest-prev-"));
+    try {
+      await writeFile(
+        path.join(tmpDir, "1.2.209-test.txt"),
+        "testworld raw",
+        "utf-8",
+      );
+      const entries = [
+        makeEntry("1.2.421-live", "live", "2026-11-19"),
+        makeEntry("1.2.209-test", "test", "2026-12-13"),
+      ];
+
+      const optOut = await resolvePrevComparison({
+        server: "live",
+        patchId: "1.2.422-live",
+        publishedAt: "2026-12-17",
+        noAutoPrev: true,
+        isSelfRevision: false,
+        existingEntries: entries,
+        rawDir: tmpDir,
+        rawPath: path.join(tmpDir, "1.2.422-live.txt"),
+      });
+      expect(optOut).toEqual({
+        prevRawText: null,
+        previousVersionId: null,
+        targetId: null,
+        source: "none",
+      });
+
+      const testRun = await resolvePrevComparison({
+        server: "test",
+        patchId: "1.2.210-test",
+        publishedAt: "2026-12-20",
+        noAutoPrev: false,
+        isSelfRevision: false,
+        existingEntries: entries,
+        rawDir: tmpDir,
+        rawPath: path.join(tmpDir, "1.2.210-test.txt"),
+      });
+      expect(testRun).toEqual({
+        prevRawText: null,
+        previousVersionId: null,
+        targetId: null,
+        source: "none",
+      });
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
   });
 });

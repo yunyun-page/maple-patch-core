@@ -110,10 +110,7 @@ export function buildPatchDetailSlide(
           <ul className="space-y-2.5 text-[0.9375rem] sm:text-base ui-ink-sub leading-[1.7]">
             {item.details.map((d, idx) => (
               <li key={idx} className="flex items-start gap-2.5">
-                <span
-                  aria-hidden="true"
-                  className="mt-[0.62em] h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ink-muted)]/70"
-                />
+                <span className="mt-[0.62em] h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent-vivid)]" aria-hidden="true" />
                 <span className="min-w-0 ko-wrap">{d}</span>
               </li>
             ))}
@@ -134,7 +131,7 @@ export function buildPatchDetailSlide(
                   {item.balance_analysis.job} · {item.balance_analysis.skill}
                 </div>
                 {item.balance_analysis.theoretical_damage_delta_pct !== null && (
-                  <span className="text-base sm:text-lg font-bold tabular-nums text-[var(--accent)] shrink-0">
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-md border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] text-sm sm:text-base font-bold tabular-nums text-[var(--badge-highlight-ink)] shrink-0">
                     이론 총딜{" "}
                     {item.balance_analysis.theoretical_damage_delta_pct > 0
                       ? "+"
@@ -175,7 +172,7 @@ export function buildPatchDetailSlide(
                 <div className="min-w-0 text-[0.9375rem] sm:text-base font-bold ui-ink ko-wrap">
                   {item.bm_cost_breakdown.item_name}
                 </div>
-                <span className="text-lg sm:text-xl font-bold tabular-nums ui-ink shrink-0">
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-md border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] text-base sm:text-lg font-bold tabular-nums text-[var(--badge-highlight-ink)] shrink-0">
                   {formatKrw(item.bm_cost_breakdown.max_milestone_total)}
                 </span>
               </div>
