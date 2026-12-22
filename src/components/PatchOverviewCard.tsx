@@ -69,10 +69,11 @@ export function PatchOverviewCard({
           )}
         </div>
         <button
+          id="patch-overview-open-btn"
           type="button"
           onClick={onOpen}
           aria-label="패치 전체 요약 자세히 보기"
-          className="overview-card-open inline-flex shrink-0 items-center gap-1 text-xs font-bold text-[var(--accent)] transition-opacity group-hover:opacity-80"
+          className="card-open-trigger inline-flex shrink-0 items-center gap-1 text-xs font-bold text-[var(--accent)] transition-opacity group-hover:opacity-80"
         >
           <span>자세히 보기</span>
           <span aria-hidden="true">→</span>

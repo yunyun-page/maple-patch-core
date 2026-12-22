@@ -4,17 +4,22 @@ import { describe, expect, it, vi } from "vitest";
 import {
   CloudflareBlockError,
   GameMaintenanceError,
+  createCrawlProxyFetch,
   extractRevisionNotes,
   extractTestworldOperationPeriod,
+  fetchLatestLiveNoticeViaCrawl,
   fetchLatestTestworldNotice,
   fetchLiveNoticeDetails,
   fetchLivePatchNoticeWithFallback,
+  fetchPatchNotice,
   inspectLatestLiveNoticeWithFallback,
+  isAllowedCrawlProxyTarget,
   isCloudflareBlockError,
   isGameMaintenanceError,
   isTestworldPatchNoticeTitle,
   listLatestTestworldNotices,
   parsePatchHtml,
+  redactProxySecrets,
 } from "@/pipeline/fetcher";
 
 const SAMPLE_HTML = `
@@ -843,5 +848,191 @@ describe("testworld automatic discovery", () => {
       expect(isCloudflareBlockError(err)).toBe(false);
       expect((err as Error).message).toContain("접근 차단 응답 (403)");
     }
+  });
+});
+
+describe("egress proxy fallback for HTML crawls", () => {
+  const cf403Response = () =>
+    new Response("Forbidden", {
+      status: 403,
+      headers: { server: "cloudflare", "cf-ray": "cf-edge-ORD" },
+    });
+
+  it("retries once via proxy on direct Cloudflare 403 and returns parsed notice on HTTP 200 across all HTML crawl entry points", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const noticeUrl = "https://maplestory.nexon.com/news/update/816";
+    const listHtml = `
+      <table class="test_world_list01">
+        <tr><td><a href="/testworld/news/all/211">클라이언트 1.2.209 릴리즈(이벤트)</a></td></tr>
+      </table>`;
+    const liveListHtml = `
+      <ul>
+        <li><a href="/news/update/816">클라이언트 1.2.421 업데이트 안내</a></li>
+      </ul>`;
+
+    try {
+      // 1) fetchPatchNotice
+      const direct1 = vi.fn<typeof fetch>(async () => cf403Response());
+      const proxy1 = vi.fn<typeof fetch>(async () => new Response(SAMPLE_HTML, { status: 200 }));
+      const notice = await fetchPatchNotice(noticeUrl, direct1, { proxyFetchImpl: proxy1 });
+      expect(direct1).toHaveBeenCalledTimes(1);
+      expect(proxy1).toHaveBeenCalledTimes(1);
+      expect(notice.title).toContain("1.2.421");
+      expect(notice.source).toBe("html-crawl");
+
+      // 2) listLatestTestworldNotices
+      const direct2 = vi.fn<typeof fetch>(async () => cf403Response());
+      const proxy2 = vi.fn<typeof fetch>(async () => new Response(listHtml, { status: 200 }));
+      const twLinks = await listLatestTestworldNotices(direct2, { proxyFetchImpl: proxy2 });
+      expect(direct2).toHaveBeenCalledTimes(1);
+      expect(proxy2).toHaveBeenCalledTimes(1);
+      expect(twLinks).toHaveLength(1);
+      expect(twLinks[0].version).toBe("1.2.209");
+
+      // 3) fetchLatestTestworldNotice (both list and detail blocked directly)
+      const direct3 = vi.fn<typeof fetch>(async () => cf403Response());
+      const proxy3 = vi.fn<typeof fetch>(async (input) => {
+        const url = String(input);
+        if (url.endsWith("/testworld/main")) {
+          return new Response(listHtml, { status: 200 });
+        }
+        return new Response(
+          `<div class="new_board_con"><h1>클라이언트 1.2.209 릴리즈</h1><p>프록시 테섭 본문</p></div>`,
+          { status: 200 },
+        );
+      });
+      const twNotice = await fetchLatestTestworldNotice(direct3, { proxyFetchImpl: proxy3 });
+      expect(direct3).toHaveBeenCalledTimes(2);
+      expect(proxy3).toHaveBeenCalledTimes(2);
+      expect(twNotice.bodyText).toContain("프록시 테섭 본문");
+
+      // 4) fetchLatestLiveNoticeViaCrawl
+      const direct4 = vi.fn<typeof fetch>(async () => cf403Response());
+      const proxy4 = vi.fn<typeof fetch>(async (input) => {
+        const url = String(input);
+        if (url.endsWith("/News/Update")) {
+          return new Response(liveListHtml, { status: 200 });
+        }
+        return new Response(SAMPLE_HTML, { status: 200 });
+      });
+      const liveNotice = await fetchLatestLiveNoticeViaCrawl(direct4, {
+        proxyFetchImpl: proxy4,
+      });
+      expect(direct4).toHaveBeenCalledTimes(2);
+      expect(proxy4).toHaveBeenCalledTimes(2);
+      expect(liveNotice.bodyText).toContain("볼텍스 스피어");
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("does not invoke proxy when direct fetch succeeds, returns non-403 errors, or returns non-Cloudflare 403", async () => {
+    const proxyFetch = vi.fn<typeof fetch>(async () => new Response(SAMPLE_HTML, { status: 200 }));
+    const url = "https://maplestory.nexon.com/news/update/816";
+
+    // Direct 200 -> proxy never called
+    const okFetch = vi.fn<typeof fetch>(async () => new Response(SAMPLE_HTML, { status: 200 }));
+    await fetchPatchNotice(url, okFetch, { proxyFetchImpl: proxyFetch });
+    expect(proxyFetch).not.toHaveBeenCalled();
+
+    // Direct 500 -> proxy never called
+    const err500Fetch = vi.fn<typeof fetch>(async () => new Response("Server Error", { status: 500 }));
+    await expect(
+      fetchPatchNotice(url, err500Fetch, { proxyFetchImpl: proxyFetch }),
+    ).rejects.toThrow(/500/);
+    expect(proxyFetch).not.toHaveBeenCalled();
+
+    // Direct non-Cloudflare 403 -> proxy never called
+    const plain403Fetch = vi.fn<typeof fetch>(
+      async () => new Response("Forbidden", { status: 403, headers: { server: "nginx" } }),
+    );
+    await expect(
+      fetchPatchNotice(url, plain403Fetch, { proxyFetchImpl: proxyFetch }),
+    ).rejects.toThrow(/접근 차단 응답/);
+    expect(proxyFetch).not.toHaveBeenCalled();
+  });
+
+  it("never routes Nexon Open API requests through the crawl proxy and only uses proxy for HTML fallback", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const proxyUrls: string[] = [];
+    const proxyFetch = vi.fn<typeof fetch>(async (input) => {
+      proxyUrls.push(String(input));
+      return new Response(SAMPLE_HTML, { status: 200 });
+    });
+
+    const directFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.includes("open.api.nexon.com")) {
+        return new Response(
+          JSON.stringify({
+            error: { name: "OPENAPI00010", message: "Maintenance" },
+          }),
+          { status: 400, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return cf403Response();
+    });
+
+    try {
+      const res = await fetchLivePatchNoticeWithFallback({
+        url: "https://maplestory.nexon.com/news/update/816",
+        apiKey: "valid_key",
+        fetchImpl: directFetch,
+        proxyFetchImpl: proxyFetch,
+      });
+      expect(res.source).toBe("html-crawl");
+      expect(proxyUrls).toEqual(["https://maplestory.nexon.com/news/update/816"]);
+      expect(proxyUrls.some((u) => u.includes("open.api.nexon.com"))).toBe(false);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("restricts crawl proxy targets to maplestory.nexon.com HTTPS only and redacts proxy credentials from errors", async () => {
+    expect(isAllowedCrawlProxyTarget("https://maplestory.nexon.com/testworld/main")).toBe(true);
+    expect(isAllowedCrawlProxyTarget("https://open.api.nexon.com/maplestory/v1/notice-update")).toBe(false);
+    expect(isAllowedCrawlProxyTarget("https://generativelanguage.googleapis.com/v1/models")).toBe(false);
+    expect(isAllowedCrawlProxyTarget("http://maplestory.nexon.com/news/update/816")).toBe(false);
+
+    const secretProxyUrl = "http://kr_user:s3cr3tPass!@proxy.internal.example:8080";
+    const proxyTransport = createCrawlProxyFetch(secretProxyUrl);
+    await expect(
+      proxyTransport("https://open.api.nexon.com/maplestory/v1/notice-update"),
+    ).rejects.toThrow(/maplestory\.nexon\.com/);
+
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const direct403 = vi.fn<typeof fetch>(async () => cf403Response());
+    const failingProxy = vi.fn<typeof fetch>(async () => {
+      throw new Error(
+        `connect ECONNREFUSED ${secretProxyUrl} (auth kr_user:s3cr3tPass!)`,
+      );
+    });
+
+    try {
+      await fetchPatchNotice(
+        "https://maplestory.nexon.com/news/update/816",
+        direct403,
+        { proxyUrl: secretProxyUrl, proxyFetchImpl: failingProxy },
+      );
+      expect.unreachable("should throw sanitized proxy error");
+    } catch (err) {
+      const message = (err as Error).message;
+      expect(message).toContain("[redacted-proxy]");
+      expect(message).not.toContain("kr_user");
+      expect(message).not.toContain("s3cr3tPass!");
+      expect(message).not.toContain("proxy.internal.example");
+      for (const call of warnSpy.mock.calls) {
+        expect(call.join(" ")).not.toContain("s3cr3tPass!");
+        expect(call.join(" ")).not.toContain("proxy.internal.example");
+      }
+    } finally {
+      warnSpy.mockRestore();
+    }
+
+    expect(
+      redactProxySecrets(
+        "failed via http://alice:topsecret@10.0.0.5:3128/path",
+      ),
+    ).toBe("failed via [redacted-proxy]/path");
   });
 });
