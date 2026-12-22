@@ -1,5 +1,13 @@
 import { LayoutGrid, PanelLeft, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { LG_MEDIA_QUERY, useMediaQuery } from "@/hooks/useMediaQuery";
 import { rankPatchItems } from "@/algorithms/ranking";
 import {
@@ -7,12 +15,26 @@ import {
   searchItems,
   tokenizeSearchQuery,
 } from "@/algorithms/search";
-import {
-  resolveItemRevisionMap,
-  resolvePatchUpdatedAt,
-} from "@/algorithms/revisions";
+import { resolveItemRevisionMap } from "@/algorithms/revisions";
 import type { PatchLifecycleInfo } from "@/lib/patchCycle";
-import { CATEGORY_FILTER_ORDER } from "@/lib/labels";
+import {
+  CATEGORY_LABEL,
+  revisionKindLabel,
+  revisionToneClass,
+} from "@/lib/labels";
+import {
+  summaryToSearchablePatch,
+  type PatchFeedItem,
+  type PatchFeedSummary,
+} from "@/lib/feedSummary";
+import { fetchFullPatch, getCachedFullPatch } from "@/lib/patchDetailLoader";
+import {
+  buildPatchNavigationHref,
+  getSavedDefaultCategory,
+  resolveInitialFeedState,
+  saveDefaultCategory,
+  syncFeedUrl,
+} from "@/lib/feedViewSync";
 import {
   BEFORE_UPDATE_RELOAD_EVENT,
   consumeFeedViewState,
@@ -29,16 +51,51 @@ import {
 } from "./CategoryFilterStrip";
 import { PatchOverviewCard } from "./PatchOverviewCard";
 import { PatchSearchInput } from "./PatchSearchInput";
-import { ModalDialogShell, type ModalSlideData } from "./ModalDialogShell";
-import { buildPatchDetailSlide } from "./PatchDetailModal";
-import { buildPatchOverviewSlide } from "./PatchOverviewModal";
-import { RailScrollSlider, useScrollIndicator } from "./RailScrollSlider";
+import type { ModalSlideData } from "./ModalDialogShell";
+import { RailScrollSlider } from "./RailScrollSlider";
+
+const LazyModalDialogShell = lazy(() =>
+  import("./ModalDialogShell").then((m) => ({ default: m.ModalDialogShell })),
+);
+
+type DetailSlideBuilder =
+  typeof import("./PatchDetailModal").buildPatchDetailSlide;
+type OverviewSlideBuilder =
+  typeof import("./PatchOverviewModal").buildPatchOverviewSlide;
+
+let detailSlideBuilderPromise: Promise<DetailSlideBuilder> | null = null;
+let overviewSlideBuilderPromise: Promise<OverviewSlideBuilder> | null = null;
+
+function loadDetailSlideBuilder(): Promise<DetailSlideBuilder> {
+  if (!detailSlideBuilderPromise) {
+    detailSlideBuilderPromise = import("./PatchDetailModal")
+      .then((m) => m.buildPatchDetailSlide)
+      .catch((err) => {
+        detailSlideBuilderPromise = null;
+        throw err;
+      });
+  }
+  return detailSlideBuilderPromise;
+}
+
+function loadOverviewSlideBuilder(): Promise<OverviewSlideBuilder> {
+  if (!overviewSlideBuilderPromise) {
+    overviewSlideBuilderPromise = import("./PatchOverviewModal")
+      .then((m) => m.buildPatchOverviewSlide)
+      .catch((err) => {
+        overviewSlideBuilderPromise = null;
+        throw err;
+      });
+  }
+  return overviewSlideBuilderPromise;
+}
 
 type FeedSlide = { type: "overview" } | { type: "item"; id: string };
-type FeedItem = PatchSummary["items"][number];
+type FeedItem = PatchFeedItem;
 
 interface AxiosPatchFeedProps {
-  patch: PatchSummary;
+  patch: PatchFeedSummary;
+  detailDataUrl: string;
   lifecycle?: PatchLifecycleInfo;
   activeTestPatch?: PatchIndexEntry | null;
 }
@@ -88,15 +145,31 @@ export function isSearchShortcutEvent(
 
 export function AxiosPatchFeed({
   patch,
+  detailDataUrl,
   lifecycle,
   activeTestPatch,
 }: AxiosPatchFeedProps) {
   const [category, setCategory] = useState<CategoryFilter>("all");
   const [query, setQuery] = useState("");
-  const hasQuery = tokenizeSearchQuery(query).length > 0;
-  const [hoveredItemId, setHoveredItemId] = useState<string | null>(null);
+  const hasQuery = useMemo(
+    () => tokenizeSearchQuery(query).length > 0,
+    [query],
+  );
+  const [searchActivated, setSearchActivated] = useState(false);
   const [expandedItemId, setExpandedItemId] = useState<string | null>(null);
   const [overviewOpen, setOverviewOpen] = useState(false);
+  const [hasOpenedMobileModal, setHasOpenedMobileModal] = useState(false);
+  const [fullPatch, setFullPatch] = useState<PatchSummary | null>(() =>
+    getCachedFullPatch(detailDataUrl),
+  );
+  const [detailLoadStatus, setDetailLoadStatus] = useState<
+    "idle" | "loading" | "error"
+  >("idle");
+  const [detailSlideBuilder, setDetailSlideBuilder] =
+    useState<DetailSlideBuilder | null>(null);
+  const [overviewSlideBuilder, setOverviewSlideBuilder] =
+    useState<OverviewSlideBuilder | null>(null);
+  const [hydratedPatchId, setHydratedPatchId] = useState<string | null>(null);
   const isDesktop = useMediaQuery(LG_MEDIA_QUERY);
 
   const detailScrollRef = useRef<HTMLDivElement>(null);
@@ -106,6 +179,14 @@ export function AxiosPatchFeed({
   const slimRefs = useRef<Map<string, HTMLElement>>(new Map());
   const wasDesktopDetailOpenRef = useRef(false);
   const pendingDetailScrollTopRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const viewStateRef = useRef({
     patchId: patch.id,
     expandedItemId,
@@ -121,6 +202,69 @@ export function AxiosPatchFeed({
     query,
   };
 
+  const ensureFullPatch = useCallback(async () => {
+    const cached = getCachedFullPatch(detailDataUrl);
+    if (cached) {
+      setFullPatch(cached);
+      setDetailLoadStatus("idle");
+      return cached;
+    }
+    setDetailLoadStatus("loading");
+    try {
+      const loaded = await fetchFullPatch(detailDataUrl, patch.id);
+      if (mountedRef.current) {
+        setFullPatch(loaded);
+        setDetailLoadStatus("idle");
+      }
+      return loaded;
+    } catch {
+      if (mountedRef.current) {
+        setDetailLoadStatus("error");
+      }
+      return null;
+    }
+  }, [detailDataUrl, patch.id]);
+
+  const ensureDetailModules = useCallback(
+    (target: "overview" | "item" | "both") => {
+      if ((target === "item" || target === "both") && !detailSlideBuilder) {
+        void loadDetailSlideBuilder()
+          .then((builder) => {
+            if (mountedRef.current) {
+              setDetailSlideBuilder(() => builder);
+            }
+          })
+          .catch(() => {
+            if (mountedRef.current) {
+              setDetailLoadStatus("error");
+            }
+          });
+      }
+      if (
+        (target === "overview" || target === "both") &&
+        !overviewSlideBuilder
+      ) {
+        void loadOverviewSlideBuilder()
+          .then((builder) => {
+            if (mountedRef.current) {
+              setOverviewSlideBuilder(() => builder);
+            }
+          })
+          .catch(() => {
+            if (mountedRef.current) {
+              setDetailLoadStatus("error");
+            }
+          });
+      }
+    },
+    [detailSlideBuilder, overviewSlideBuilder],
+  );
+
+  const activateSearch = useCallback(() => {
+    setSearchActivated(true);
+    void ensureFullPatch();
+  }, [ensureFullPatch]);
+
   const registerSlimElement = useCallback(
     (id: string, el: HTMLElement | null) => {
       if (el) slimRefs.current.set(id, el);
@@ -130,23 +274,23 @@ export function AxiosPatchFeed({
   );
 
   const activeItemId =
-    expandedItemId ?? (overviewOpen ? "__overview__" : hoveredItemId);
+    expandedItemId ?? (overviewOpen ? "__overview__" : null);
 
-  const sortedAll = useMemo(() => rankPatchItems(patch.items), [patch.items]);
+  // Items arrive pre-sorted by baseScore from projectPatchFeedSummary.
+  const sortedAll = patch.items;
 
   const itemMap = useMemo(
     () => new Map(sortedAll.map((item) => [item.id, item])),
     [sortedAll],
   );
 
-  const revisionMap = useMemo(() => resolveItemRevisionMap(patch), [patch]);
-  const displayUpdatedAt = useMemo(() => resolvePatchUpdatedAt(patch), [patch]);
-  const fallbackYear = patch.publishedAt.slice(0, 4);
+  const displayUpdatedAt = patch.updatedAt;
 
   const categoryCounts = useMemo<Record<CategoryFilter, number>>(() => {
+    let revised = 0;
     const counts = {
       all: sortedAll.length,
-      revised: revisionMap.size,
+      revised: 0,
       economy: 0,
       meso: 0,
       balance: 0,
@@ -161,27 +305,51 @@ export function AxiosPatchFeed({
       archive: 0,
     } satisfies Record<CategoryFilter, number>;
     for (const item of sortedAll) {
+      if (item.revision) revised += 1;
       for (const cat of item.categories) {
         counts[cat] += 1;
       }
     }
+    counts.revised = revised;
     return counts;
-  }, [sortedAll, revisionMap]);
+  }, [sortedAll]);
 
-  const searchIndex = useMemo(
-    () => buildSearchIndex(patch, revisionMap),
-    [patch, revisionMap],
+  const fullSortedAll = useMemo(
+    () => (fullPatch ? rankPatchItems(fullPatch.items) : null),
+    [fullPatch],
   );
+
+  const fullItemMap = useMemo(
+    () =>
+      fullSortedAll
+        ? new Map(fullSortedAll.map((item) => [item.id, item]))
+        : null,
+    [fullSortedAll],
+  );
+
+  const fullRevisionMap = useMemo(
+    () => (fullPatch ? resolveItemRevisionMap(fullPatch) : null),
+    [fullPatch],
+  );
+
+  // Deferred search index: never built during initial hydration while query is empty.
+  const searchIndex = useMemo(() => {
+    if (!searchActivated && !hasQuery) return null;
+    if (fullPatch && fullRevisionMap) {
+      return buildSearchIndex(fullPatch, fullRevisionMap);
+    }
+    return buildSearchIndex(summaryToSearchablePatch(patch), new Map());
+  }, [searchActivated, hasQuery, fullPatch, fullRevisionMap, patch]);
 
   const filterByCategory = useCallback(
     (next: CategoryFilter, items: readonly FeedItem[]) => {
       if (next === "all") return [...items];
       if (next === "revised") {
-        return items.filter((item) => revisionMap.has(item.id));
+        return items.filter((item) => Boolean(item.revision));
       }
       return items.filter((item) => item.categories.includes(next));
     },
-    [revisionMap],
+    [],
   );
 
   const filtered = useMemo(
@@ -189,10 +357,10 @@ export function AxiosPatchFeed({
     [filterByCategory, sortedAll, category],
   );
 
-  const visibleItems = useMemo(
-    () => searchItems(filtered, query, searchIndex),
-    [filtered, query, searchIndex],
-  );
+  const visibleItems = useMemo(() => {
+    if (!hasQuery || !searchIndex) return filtered;
+    return searchItems(filtered, query, searchIndex);
+  }, [filtered, query, hasQuery, searchIndex]);
 
   const slides = useMemo<FeedSlide[]>(() => {
     const itemSlides: FeedSlide[] = visibleItems.map((item) => ({
@@ -223,11 +391,34 @@ export function AxiosPatchFeed({
   const isDesktopDetailOpen = isDesktop && isAnyModalOpen;
   const isMobileModalOpen = isAnyModalOpen && !isDesktop;
 
+  // Trigger lazy fetches whenever a detail/overview view is open.
+  useEffect(() => {
+    if (!isAnyModalOpen) return;
+    if (isMobileModalOpen) {
+      setHasOpenedMobileModal(true);
+      ensureDetailModules("both");
+    } else if (overviewOpen) {
+      ensureDetailModules("overview");
+    } else if (expandedItemId) {
+      ensureDetailModules("item");
+    }
+    if (!fullPatch) {
+      void ensureFullPatch();
+    }
+  }, [
+    isAnyModalOpen,
+    isMobileModalOpen,
+    overviewOpen,
+    expandedItemId,
+    fullPatch,
+    ensureDetailModules,
+    ensureFullPatch,
+  ]);
+
   useEffect(() => {
     if (typeof document === "undefined") return;
     if (isMobileModalOpen) {
       document.documentElement.setAttribute("data-modal-open", "true");
-      setHoveredItemId(null);
       closeHeaderMenus();
     } else {
       document.documentElement.removeAttribute("data-modal-open");
@@ -257,7 +448,6 @@ export function AxiosPatchFeed({
     const closingItemId = expandedItemId;
     setOverviewOpen(false);
     setExpandedItemId(null);
-    setHoveredItemId(null);
     // Desktop pane: return focus to the originating grid trigger once it remounts.
     if (isDesktop && (closingOverview || closingItemId)) {
       window.requestAnimationFrame(() => {
@@ -317,13 +507,14 @@ export function AxiosPatchFeed({
   const handleCategoryChange = useCallback(
     (next: CategoryFilter) => {
       setCategory(next);
-      setHoveredItemId(null);
+      saveDefaultCategory(next);
 
       // Idle (nothing selected) or mobile: category change only, as before.
       if (!isDesktopDetailOpen) return;
 
+      const byCat = filterByCategory(next, sortedAll);
       reconcileDesktopSelection(
-        searchItems(filterByCategory(next, sortedAll), query, searchIndex),
+        hasQuery && searchIndex ? searchItems(byCat, query, searchIndex) : byCat,
       );
     },
     [
@@ -332,6 +523,7 @@ export function AxiosPatchFeed({
       filterByCategory,
       sortedAll,
       query,
+      hasQuery,
       searchIndex,
     ],
   );
@@ -339,58 +531,196 @@ export function AxiosPatchFeed({
   const handleQueryChange = useCallback(
     (nextQuery: string) => {
       setQuery(nextQuery);
-      setHoveredItemId(null);
+
+      const nextHasQuery = tokenizeSearchQuery(nextQuery).length > 0;
+      if (nextHasQuery) {
+        activateSearch();
+      }
 
       // Idle (nothing selected) or mobile: query change only, as before.
       if (!isDesktopDetailOpen) return;
 
-      reconcileDesktopSelection(
-        searchItems(
-          filterByCategory(category, sortedAll),
-          nextQuery,
-          searchIndex,
-        ),
-      );
+      const byCat = filterByCategory(category, sortedAll);
+      if (!nextHasQuery) {
+        reconcileDesktopSelection(byCat);
+        return;
+      }
+      const activeIndex =
+        searchIndex ??
+        (fullPatch && fullRevisionMap
+          ? buildSearchIndex(fullPatch, fullRevisionMap)
+          : buildSearchIndex(summaryToSearchablePatch(patch), new Map()));
+      reconcileDesktopSelection(searchItems(byCat, nextQuery, activeIndex));
     },
     [
+      activateSearch,
       isDesktopDetailOpen,
       category,
       sortedAll,
       filterByCategory,
       searchIndex,
+      fullPatch,
+      fullRevisionMap,
+      patch,
       reconcileDesktopSelection,
     ],
   );
 
-  const handleSelectFromOverview = useCallback((itemId: string) => {
+  const handleOpenItem = useCallback((itemId: string) => {
     setOverviewOpen(false);
     setExpandedItemId(itemId);
   }, []);
+
+  const handleOpenOverview = useCallback(() => {
+    setOverviewOpen(true);
+  }, []);
+
+  const handleRetryDetailLoad = useCallback(() => {
+    ensureDetailModules(isMobileModalOpen ? "both" : overviewOpen ? "overview" : "item");
+    void ensureFullPatch();
+  }, [ensureDetailModules, ensureFullPatch, isMobileModalOpen, overviewOpen]);
+
+  const buildPlaceholderSlide = useCallback(
+    (slide: FeedSlide): ModalSlideData | null => {
+      const isError = detailLoadStatus === "error";
+      const body = (
+        <div className="px-5 sm:px-8 py-10 flex flex-col items-center justify-center gap-3 text-center">
+          {isError ? (
+            <>
+              <p className="text-sm ui-ink-sub">
+                상세 내용을 불러오지 못했습니다.
+              </p>
+              <button
+                type="button"
+                onClick={handleRetryDetailLoad}
+                className="inline-flex items-center rounded-lg bg-[var(--pill-bg)] px-3.5 py-2 text-xs font-semibold text-[var(--pill-ink)] hover:bg-[var(--pill-hover)] transition-colors cursor-pointer"
+              >
+                다시 시도
+              </button>
+            </>
+          ) : (
+            <p
+              role="status"
+              aria-live="polite"
+              className="text-sm ui-ink-muted"
+            >
+              상세 내용을 불러오는 중…
+            </p>
+          )}
+        </div>
+      );
+
+      if (slide.type === "overview") {
+        return {
+          key: "__overview__:loading",
+          labelledBy: "modal-overview-title",
+          header: (
+            <div className="space-y-1.5">
+              <div className="text-xs font-semibold text-[var(--accent)] tabular-nums">
+                v{patch.version} · {patch.server === "live" ? "LIVE" : "TEST"}
+              </div>
+              <h2
+                id="modal-overview-title"
+                className="text-[1.25rem] sm:text-[1.5rem] font-bold tracking-[-0.02em] ui-ink leading-[1.35] ko-heading"
+              >
+                {patch.title}
+              </h2>
+            </div>
+          ),
+          body,
+        };
+      }
+
+      const summaryItem = itemMap.get(slide.id);
+      if (!summaryItem) return null;
+      return {
+        key: `${summaryItem.id}:loading`,
+        labelledBy: `modal-patch-title-${summaryItem.id}`,
+        header: (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {summaryItem.categories.map((cat) => (
+                <span
+                  key={cat}
+                  className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-[var(--pill-bg)] text-xs font-semibold tracking-[-0.01em] text-[var(--pill-ink)]"
+                >
+                  {CATEGORY_LABEL[cat]}
+                </span>
+              ))}
+              {summaryItem.revision && (
+                <span
+                  className={`text-xs font-semibold tabular-nums ${revisionToneClass(summaryItem.revision.kind)}`}
+                >
+                  ·{" "}
+                  {summaryItem.revision.dateShort
+                    ? `${summaryItem.revision.dateShort} `
+                    : ""}
+                  {revisionKindLabel(summaryItem.revision.kind)}
+                </span>
+              )}
+            </div>
+            <h2
+              id={`modal-patch-title-${summaryItem.id}`}
+              className="text-[1.25rem] sm:text-[1.5rem] font-bold tracking-[-0.02em] ui-ink leading-[1.35] ko-heading"
+            >
+              {summaryItem.title}
+            </h2>
+          </div>
+        ),
+        body,
+      };
+    },
+    [detailLoadStatus, handleRetryDetailLoad, itemMap, patch],
+  );
 
   const buildSlideAt = useCallback(
     (idx: number): ModalSlideData | null => {
       const slide = slides[idx];
       if (!slide) return null;
       if (slide.type === "overview") {
-        return buildPatchOverviewSlide(
-          patch,
-          sortedAll,
-          handleSelectFromOverview,
-          revisionMap,
-          lifecycle,
-        );
+        if (fullPatch && fullSortedAll && overviewSlideBuilder) {
+          return overviewSlideBuilder(
+            fullPatch,
+            fullSortedAll,
+            handleOpenItem,
+            fullRevisionMap ?? undefined,
+            lifecycle,
+          );
+        }
+        return buildPlaceholderSlide(slide);
       }
-      const item = itemMap.get(slide.id);
-      return item
-        ? buildPatchDetailSlide(item, revisionMap.get(item.id) ?? null)
-        : null;
+      if (fullItemMap && detailSlideBuilder) {
+        const fullItem = fullItemMap.get(slide.id);
+        if (fullItem) {
+          return detailSlideBuilder(
+            fullItem,
+            fullRevisionMap?.get(fullItem.id) ?? null,
+          );
+        }
+      }
+      return buildPlaceholderSlide(slide);
     },
-    [slides, patch, sortedAll, handleSelectFromOverview, itemMap, revisionMap, lifecycle],
+    [
+      slides,
+      fullPatch,
+      fullSortedAll,
+      overviewSlideBuilder,
+      handleOpenItem,
+      fullRevisionMap,
+      lifecycle,
+      fullItemMap,
+      detailSlideBuilder,
+      buildPlaceholderSlide,
+    ],
   );
 
   const currentSlide = useMemo(
     () => (currentSlideIndex >= 0 ? buildSlideAt(currentSlideIndex) : null),
     [currentSlideIndex, buildSlideAt],
+  );
+
+  const isCurrentSlideReady = Boolean(
+    currentSlide && !currentSlide.key.endsWith(":loading"),
   );
 
   const prevPrevSlide = useMemo(
@@ -452,82 +782,76 @@ export function AxiosPatchFeed({
     };
   }, []);
 
-  // 강제 업데이트 리로드 직후 저장된 카드·필터·스크롤 상태 1회 복원 (SSR 하이드레이션 안전)
+  // 마운트 후 초기 상태 복원 (우선순위: 강제 리로드 스냅샷 > URL 쿼리 > localStorage 기본값 > 전체)
   useEffect(() => {
-    const saved = consumeFeedViewState(patch.id);
-    if (!saved) return;
+    const resolved = resolveInitialFeedState({
+      savedSnapshot: consumeFeedViewState(patch.id),
+      search: window.location.search,
+      storedDefaultCategory: getSavedDefaultCategory(),
+      categoryCounts,
+      hasItem: (itemId) => itemMap.has(itemId),
+      itemSurvivesFilter: (itemId, cat, q) => {
+        const byCat = filterByCategory(cat, sortedAll);
+        if (tokenizeSearchQuery(q).length === 0) {
+          return byCat.some((item) => item.id === itemId);
+        }
+        const indexForFilter =
+          searchIndex ??
+          buildSearchIndex(summaryToSearchablePatch(patch), new Map());
+        return searchItems(byCat, q, indexForFilter).some(
+          (item) => item.id === itemId,
+        );
+      },
+    });
 
-    const validCategoryIds = new Set<string>([
-      "all",
-      "revised",
-      ...CATEGORY_FILTER_ORDER.map((c) => c.id),
-    ]);
-    const candidateCategory: CategoryFilter = validCategoryIds.has(saved.category)
-      ? (saved.category as CategoryFilter)
-      : "all";
-    const validCategory: CategoryFilter =
-      candidateCategory === "all" || (categoryCounts[candidateCategory] ?? 0) > 0
-        ? candidateCategory
-        : "all";
-    const restoredQuery = saved.query;
-
-    if (
-      saved.overviewOpen &&
-      validCategory === "all" &&
-      tokenizeSearchQuery(restoredQuery).length === 0
-    ) {
-      pendingDetailScrollTopRef.current = saved.detailScrollTop;
-      setOverviewOpen(true);
-      return;
+    setCategory(resolved.category);
+    setQuery(resolved.query);
+    setOverviewOpen(resolved.overviewOpen);
+    setExpandedItemId(resolved.expandedItemId);
+    if (resolved.detailScrollTop > 0) {
+      pendingDetailScrollTopRef.current = resolved.detailScrollTop;
     }
-
-    if (saved.expandedItemId && itemMap.has(saved.expandedItemId)) {
-      const surviving = searchItems(
-        filterByCategory(validCategory, sortedAll),
-        restoredQuery,
-        searchIndex,
-      );
-      if (surviving.some((item) => item.id === saved.expandedItemId)) {
-        if (validCategory !== "all") setCategory(validCategory);
-        if (restoredQuery) setQuery(restoredQuery);
-      }
-      pendingDetailScrollTopRef.current = saved.detailScrollTop;
-      setExpandedItemId(saved.expandedItemId);
-      return;
-    }
-
-    if (validCategory !== "all") setCategory(validCategory);
-    if (restoredQuery) setQuery(restoredQuery);
-    if (saved.scrollY > 0) {
+    if (resolved.scrollY > 0) {
       window.requestAnimationFrame(() => {
-        window.scrollTo({ top: saved.scrollY, behavior: "instant" });
+        window.scrollTo({ top: resolved.scrollY, behavior: "instant" });
       });
     }
-  }, [patch.id, itemMap, filterByCategory, sortedAll, searchIndex, categoryCounts]);
+    if (tokenizeSearchQuery(resolved.query).length > 0) {
+      activateSearch();
+    }
+    setHydratedPatchId(patch.id);
+  }, [
+    patch.id,
+    patch,
+    itemMap,
+    filterByCategory,
+    sortedAll,
+    searchIndex,
+    categoryCounts,
+    activateSearch,
+  ]);
 
-  const { metrics: railMetrics, sync: syncRailMetrics } = useScrollIndicator(
-    railScrollRef,
-    isDesktopDetailOpen,
-    slides.length,
-  );
-  const { metrics: detailMetrics, sync: syncDetailMetrics } = useScrollIndicator(
-    detailScrollRef,
-    isDesktopDetailOpen,
-    currentSlide?.key ?? "",
-  );
+  // 초기 복원 완료 후 활성 필터·검색어·선택 항목을 URL 쿼리와 헤더 패치 링크에 동기화
+  useEffect(() => {
+    if (hydratedPatchId !== patch.id) return;
+    syncFeedUrl({
+      category,
+      query,
+      expandedItemId,
+    });
+  }, [hydratedPatchId, patch.id, category, query, expandedItemId]);
 
   // Desktop inline pane: reset its own scroll position on slide change.
   useEffect(() => {
     if (isDesktopDetailOpen && detailScrollRef.current) {
-      if (pendingDetailScrollTopRef.current !== null) {
+      if (pendingDetailScrollTopRef.current !== null && isCurrentSlideReady) {
         detailScrollRef.current.scrollTop = pendingDetailScrollTopRef.current;
         pendingDetailScrollTopRef.current = null;
-      } else {
+      } else if (pendingDetailScrollTopRef.current === null) {
         detailScrollRef.current.scrollTop = 0;
       }
-      syncDetailMetrics();
     }
-  }, [isDesktopDetailOpen, currentSlide?.key, syncDetailMetrics]);
+  }, [isDesktopDetailOpen, currentSlide?.key, isCurrentSlideReady]);
 
   // Desktop inline pane: sync #detail-rail-list scroll-padding-top to the sticky
   // active row height so keyboard focus never lands obscured beneath it (WCAG 2.4.11 / C43).
@@ -605,12 +929,13 @@ export function AxiosPatchFeed({
         return;
       }
       e.preventDefault();
+      activateSearch();
       searchInputRef.current?.focus();
       searchInputRef.current?.select();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isMobileModalOpen]);
+  }, [isMobileModalOpen, activateSearch]);
 
   // Move focus to the detail scroll container when entering desktop detail so keyboard navigation works immediately.
   useEffect(() => {
@@ -753,6 +1078,7 @@ export function AxiosPatchFeed({
             <PatchSearchInput
               value={query}
               onChange={handleQueryChange}
+              onFocus={activateSearch}
               resultCount={hasQuery ? visibleItems.length : null}
               inputRef={searchInputRef}
             />
@@ -849,7 +1175,7 @@ export function AxiosPatchFeed({
                 <div className="pointer-events-auto absolute -left-3 top-0 bottom-0 flex w-3">
                   <RailScrollSlider
                     scrollRef={railScrollRef}
-                    metrics={railMetrics}
+                    resetKey={slides.length}
                     ariaLabel="패치 항목 목록 스크롤"
                     controlsId="detail-rail-list"
                     className="rail-slider-edge-right"
@@ -858,36 +1184,27 @@ export function AxiosPatchFeed({
                 <div
                   id="detail-rail-list"
                   ref={railScrollRef}
-                  onScroll={syncRailMetrics}
-                  data-fade-top={railMetrics.fadeTop ? "true" : "false"}
-                  data-fade-bottom={railMetrics.fadeBottom ? "true" : "false"}
                   className="rail-list-fade modal-scroll-hidden min-h-0 flex-1 overflow-y-auto overscroll-contain [scroll-behavior:auto]"
                 >
-                <div className="pb-12">
-                  {slides.map((slide) => {
-                    if (slide.type === "overview") return null;
-                    const slimItem = itemMap.get(slide.id);
-                    if (!slimItem) return null;
-                    return (
-                      <AxiosStoryItem
-                        key={slimItem.id}
-                        variant="slim"
-                        item={slimItem}
-                        revision={revisionMap.get(slimItem.id) ?? null}
-                        isFocused={expandedItemId === slimItem.id}
-                        onHoverChange={(hovered) => {
-                          setHoveredItemId(hovered ? slimItem.id : null);
-                        }}
-                        onOpenDetail={() => {
-                          setOverviewOpen(false);
-                          setExpandedItemId(slimItem.id);
-                        }}
-                        onRegisterElement={registerSlimElement}
-                      />
-                    );
-                  })}
+                  <div className="pb-12">
+                    {slides.map((slide) => {
+                      if (slide.type === "overview") return null;
+                      const slimItem = itemMap.get(slide.id);
+                      if (!slimItem) return null;
+                      return (
+                        <AxiosStoryItem
+                          key={slimItem.id}
+                          variant="slim"
+                          item={slimItem}
+                          revision={slimItem.revision ?? null}
+                          isFocused={expandedItemId === slimItem.id}
+                          onOpenDetail={handleOpenItem}
+                          onRegisterElement={registerSlimElement}
+                        />
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
               </div>
             </div>
           </aside>
@@ -899,10 +1216,6 @@ export function AxiosPatchFeed({
                 id="detail-body-scroll"
                 ref={detailScrollRef}
                 labelledBy={currentSlide.labelledBy}
-                hasOverflow={detailMetrics.visible}
-                onScroll={syncDetailMetrics}
-                data-fade-top={detailMetrics.fadeTop ? "true" : "false"}
-                data-fade-bottom={detailMetrics.fadeBottom ? "true" : "false"}
                 className="rail-scroll-mask modal-scroll-hidden min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-xl [scroll-behavior:auto]"
               >
                 <div className="min-w-0 pb-12">
@@ -925,7 +1238,7 @@ export function AxiosPatchFeed({
             <div className="pointer-events-auto absolute -right-3 top-0 bottom-0 flex w-3">
               <RailScrollSlider
                 scrollRef={detailScrollRef}
-                metrics={detailMetrics}
+                resetKey={currentSlide.key}
                 ariaLabel="상세 내용 스크롤"
                 controlsId="detail-body-scroll"
                 className="rail-slider-edge-left"
@@ -939,16 +1252,18 @@ export function AxiosPatchFeed({
           {category === "all" && !hasQuery && (
             <PatchOverviewCard
               patch={patch}
-              fallbackYear={fallbackYear}
               lifecycle={lifecycle}
               activeTestPatch={activeTestPatch}
+              activeTestPatchHref={
+                activeTestPatch
+                  ? buildPatchNavigationHref(`/patches/${activeTestPatch.id}`, {
+                      category,
+                      query,
+                    })
+                  : undefined
+              }
               isFocused={overviewOpen || activeItemId === "__overview__"}
-              onHoverChange={(hovered) => {
-                setHoveredItemId(hovered ? "__overview__" : null);
-              }}
-              onOpen={() => {
-                setOverviewOpen(true);
-              }}
+              onOpen={handleOpenOverview}
             />
           )}
 
@@ -977,14 +1292,9 @@ export function AxiosPatchFeed({
                 <AxiosStoryItem
                   key={item.id}
                   item={item}
-                  revision={revisionMap.get(item.id) ?? null}
+                  revision={item.revision ?? null}
                   isFocused={activeItemId === item.id}
-                  onHoverChange={(hovered) => {
-                    setHoveredItemId(hovered ? item.id : null);
-                  }}
-                  onOpenDetail={() => {
-                    setExpandedItemId(item.id);
-                  }}
+                  onOpenDetail={handleOpenItem}
                 />
               ))
             )}
@@ -993,20 +1303,24 @@ export function AxiosPatchFeed({
       )}
 
       {/* Unified Directional 5-Slot Card Deck Modal (Overview + Detail Items).
-          Mobile only: on desktop the inline master-detail pane above takes over. */}
-      <ModalDialogShell
-        open={isMobileModalOpen}
-        suppressHistoryConsume={isDesktop}
-        currentSlide={currentSlide}
-        prevPrevSlide={prevPrevSlide}
-        prevSlide={prevSlide}
-        nextSlide={nextSlide}
-        nextNextSlide={nextNextSlide}
-        totalCount={slides.length}
-        onClose={handleCloseModal}
-        onCommitPrev={handlePrev}
-        onCommitNext={handleNext}
-      />
+          Mobile only: lazy-loaded on first mobile modal open. */}
+      {(hasOpenedMobileModal || isMobileModalOpen) && (
+        <Suspense fallback={null}>
+          <LazyModalDialogShell
+            open={isMobileModalOpen}
+            suppressHistoryConsume={isDesktop}
+            currentSlide={currentSlide}
+            prevPrevSlide={prevPrevSlide}
+            prevSlide={prevSlide}
+            nextSlide={nextSlide}
+            nextNextSlide={nextNextSlide}
+            totalCount={slides.length}
+            onClose={handleCloseModal}
+            onCommitPrev={handlePrev}
+            onCommitNext={handleNext}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -1,31 +1,31 @@
+import { memo } from "react";
 import {
   formatDiffCategoryLabel,
   revisionKindLabel,
   revisionToneClass,
 } from "@/lib/labels";
-import { resolveDiffMeta } from "@/algorithms/revisions";
+import type { PatchFeedSummary } from "@/lib/feedSummary";
 import type { PatchLifecycleInfo } from "@/lib/patchCycle";
-import type { PatchIndexEntry, PatchSummary } from "@/lib/schema";
+import type { PatchIndexEntry } from "@/lib/schema";
 
 interface PatchOverviewCardProps {
-  patch: PatchSummary;
-  fallbackYear: string;
+  patch: PatchFeedSummary;
   lifecycle?: PatchLifecycleInfo;
   activeTestPatch?: PatchIndexEntry | null;
+  activeTestPatchHref?: string;
   isFocused: boolean;
-  onHoverChange: (hovered: boolean) => void;
   onOpen: () => void;
 }
 
-export function PatchOverviewCard({
+export const PatchOverviewCard = memo(function PatchOverviewCard({
   patch,
-  fallbackYear,
   lifecycle,
   activeTestPatch,
+  activeTestPatchHref,
   isFocused,
-  onHoverChange,
   onOpen,
 }: PatchOverviewCardProps) {
+  const diffs = patch.diff_from_prev ?? [];
   const statusToneClass =
     lifecycle?.status === "active"
       ? "text-[var(--tone-positive)]"
@@ -35,12 +35,6 @@ export function PatchOverviewCard({
   return (
     <article
       data-focused={isFocused ? "true" : "false"}
-      onPointerEnter={(e) => {
-        if (e.pointerType === "mouse") onHoverChange(true);
-      }}
-      onPointerLeave={(e) => {
-        if (e.pointerType === "mouse") onHoverChange(false);
-      }}
       className="axios-article group relative overflow-hidden rounded-2xl cursor-pointer text-left"
     >
       <div className="halftone-strip bg-[var(--bg-inset-soft)] px-5 sm:px-6 py-3.5 border-b ui-divider flex flex-wrap items-center justify-between gap-2">
@@ -61,7 +55,7 @@ export function PatchOverviewCard({
           )}
           {activeTestPatch && patch.server === "live" && (
             <a
-              href={`/patches/${activeTestPatch.id}`}
+              href={activeTestPatchHref ?? `/patches/${activeTestPatch.id}`}
               className="relative z-10 inline-flex items-center px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-control)] hover:border-[var(--accent-vivid)] text-xs font-semibold text-[var(--tone-positive)] transition-colors before:absolute before:inset-x-0 before:-inset-y-3 before:content-['']"
             >
               v{activeTestPatch.version} 테섭 주간 보기 →
@@ -96,40 +90,37 @@ export function PatchOverviewCard({
         </ol>
       </div>
 
-      {patch.diff_from_prev.length > 0 && (
+      {diffs.length > 0 && (
         <div className="mx-5 sm:mx-6 mb-5 mt-1 border-t ui-divider pt-3.5 space-y-2 text-[0.8125rem] leading-[1.6]">
           <div className="text-xs font-bold tracking-[-0.01em] ui-ink-muted">
             수정 공지 변경점
           </div>
-          {patch.diff_from_prev.map((d, idx) => {
-            const meta = resolveDiffMeta(d, fallbackYear);
-            return (
-              <div
-                key={idx}
-                className="flex flex-wrap items-center gap-x-1.5 gap-y-1 ui-ink-sub ko-wrap"
+          {diffs.map((d, idx) => (
+            <div
+              key={idx}
+              className="flex flex-wrap items-center gap-x-1.5 gap-y-1 ui-ink-sub ko-wrap"
+            >
+              <span
+                className={`inline-flex items-center px-1.5 py-0.5 rounded bg-[var(--pill-bg)] text-xs font-semibold tabular-nums ${revisionToneClass(d.kind)}`}
               >
-                <span
-                  className={`inline-flex items-center px-1.5 py-0.5 rounded bg-[var(--pill-bg)] text-xs font-semibold tabular-nums ${revisionToneClass(meta.kind)}`}
-                >
-                  {meta.dateShort ? `${meta.dateShort} ` : ""}
-                  {revisionKindLabel(meta.kind)}
-                </span>
-                <span className="inline-flex flex-wrap items-center gap-1">
-                  {d.categories.map((cat) => (
-                    <span
-                      key={cat}
-                      className="inline-flex items-center px-1.5 py-0.5 rounded border border-[var(--chip-border)] bg-[var(--bg-canvas)] text-xs font-semibold ui-ink-sub"
-                    >
-                      {formatDiffCategoryLabel(cat)}
-                    </span>
-                  ))}
-                </span>
-                <span className="ui-ink font-medium">{d.summary}</span>
-              </div>
-            );
-          })}
+                {d.dateShort ? `${d.dateShort} ` : ""}
+                {revisionKindLabel(d.kind)}
+              </span>
+              <span className="inline-flex flex-wrap items-center gap-1">
+                {d.categories.map((cat) => (
+                  <span
+                    key={cat}
+                    className="inline-flex items-center px-1.5 py-0.5 rounded border border-[var(--chip-border)] bg-[var(--bg-canvas)] text-xs font-semibold ui-ink-sub"
+                  >
+                    {formatDiffCategoryLabel(cat)}
+                  </span>
+                ))}
+              </span>
+              <span className="ui-ink font-medium">{d.summary}</span>
+            </div>
+          ))}
         </div>
       )}
     </article>
   );
-}
+});

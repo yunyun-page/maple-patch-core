@@ -271,10 +271,25 @@ async function handleWorkerFetch(
   }
 
   const assetRes = await env.ASSETS.fetch(request);
-  // 해시 파일명(_astro/*)은 배포 시 URL이 바뀌므로 장기 불변 캐시 적용
-  if (url.pathname.startsWith("/_astro/")) {
+  // 해시 파일명(_astro/*)과 빌드 버전 경로(patch-data/*)는 배포 시 URL이 바뀌므로 장기 불변 캐시 적용.
+  // 단, 404 등 실패 응답까지 immutable로 캐시하면 누락된 상세 JSON이 영구 캐시되므로 성공 응답에만 적용합니다.
+  const isBuildScopedAsset =
+    url.pathname.startsWith("/_astro/") ||
+    url.pathname.startsWith("/patch-data/");
+  if (isBuildScopedAsset && assetRes.ok) {
     const headers = new Headers(assetRes.headers);
     headers.set("Cache-Control", "public, max-age=31536000, immutable");
+    return withSecurityHeaders(
+      new Response(assetRes.body, {
+        status: assetRes.status,
+        statusText: assetRes.statusText,
+        headers,
+      }),
+    );
+  }
+  if (url.pathname.startsWith("/patch-data/") && !assetRes.ok) {
+    const headers = new Headers(assetRes.headers);
+    headers.set("Cache-Control", "no-store");
     return withSecurityHeaders(
       new Response(assetRes.body, {
         status: assetRes.status,
