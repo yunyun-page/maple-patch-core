@@ -34,13 +34,22 @@ describe("extractNoticeIdFromUrl", () => {
 });
 
 describe("extractVersionFromTitle", () => {
-  it("extracts standard and sub-version numbers safely", () => {
+  it("extracts canonical 3-segment base version numbers and ignores parenthesized suffixes", () => {
     expect(extractVersionFromTitle("클라이언트 1.2.421 업데이트 안내")).toBe(
       "1.2.421",
     );
     expect(extractVersionFromTitle("클라이언트 1.2.419(5) 업데이트 안내")).toBe(
-      "1.2.419.5",
+      "1.2.419",
     );
+    expect(extractVersionFromTitle("클라이언트 1.2.422(2) 업데이트 안내")).toBe(
+      "1.2.422",
+    );
+    expect(
+      extractVersionFromTitle("[패치완료] 12/15(화) ver1.2.209(2) 패치"),
+    ).toBe("1.2.209");
+    expect(
+      extractVersionFromTitle("[패치완료] 12/15(화) ver1.2.209 마이너(2) 패치"),
+    ).toBe("1.2.209");
     expect(extractVersionFromTitle("메이플스토리 이벤트 안내")).toBeNull();
   });
 });

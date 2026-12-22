@@ -1638,3 +1638,230 @@ describe("egress proxy fallback for HTML crawls", () => {
     ).toBe("failed via [redacted-proxy]/path");
   });
 });
+
+
+describe("canonical base version grouping", () => {
+  it("groups a 1.2.422(2) minor hotfix notice with sibling 1.2.422 notices on both live API and HTML crawl", async () => {
+    const apiNotices = [
+      {
+        title: "클라이언트 1.2.422(2) 업데이트 안내",
+        url: "https://maplestory.nexon.com/news/update/820",
+        notice_id: 820,
+        date: "2026-12-20T15:00+09:00",
+      },
+      {
+        title: "클라이언트 1.2.422 업데이트 안내 (이벤트)",
+        url: "https://maplestory.nexon.com/news/update/819",
+        notice_id: 819,
+        date: "2026-12-17T10:00+09:00",
+      },
+      {
+        title: "클라이언트 1.2.422 업데이트 안내 (컨텐츠)",
+        url: "https://maplestory.nexon.com/news/update/818",
+        notice_id: 818,
+        date: "2026-12-17T09:50+09:00",
+      },
+      {
+        title: "클라이언트 1.2.421 업데이트 안내",
+        url: "https://maplestory.nexon.com/news/update/816",
+        notice_id: 816,
+        date: "2026-11-19T10:00+09:00",
+      },
+    ];
+
+    const apiFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/notice-update")) {
+        return new Response(JSON.stringify({ update_notice: apiNotices }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      const id = Number(new URL(url).searchParams.get("notice_id"));
+      const item = apiNotices.find((n) => n.notice_id === id)!;
+      return new Response(
+        JSON.stringify({
+          title: item.title,
+          url: item.url,
+          contents: `<div class="se-contents"><p>본문 ${id}</p></div>`,
+          date: item.date,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+
+    const apiRes = await fetchPatchNoticeFromApi({
+      apiKey: "valid_key",
+      fetchImpl: apiFetch,
+    });
+
+    expect(apiRes.title).toBe("클라이언트 1.2.422 업데이트 안내");
+    expect(apiRes.publishedAt).toBe("2026-12-17");
+    expect(apiRes.latestRevisionDate).toBe("2026-12-20");
+    expect(apiRes.bodyText).toContain("## 클라이언트 1.2.422(2) 업데이트 안내");
+    expect(apiRes.bodyText).toContain("본문 820");
+    expect(apiRes.bodyText).toContain("본문 819");
+    expect(apiRes.bodyText).toContain("본문 818");
+    expect(apiRes.bodyText).not.toContain("본문 816");
+    expect(apiRes.sourceNotices).toEqual([
+      {
+        title: "클라이언트 1.2.422(2) 업데이트 안내",
+        url: "https://maplestory.nexon.com/news/update/820",
+      },
+      {
+        title: "클라이언트 1.2.422 업데이트 안내 (이벤트)",
+        url: "https://maplestory.nexon.com/news/update/819",
+      },
+      {
+        title: "클라이언트 1.2.422 업데이트 안내 (컨텐츠)",
+        url: "https://maplestory.nexon.com/news/update/818",
+      },
+    ]);
+
+    const crawlListHtml = `
+      <ul>
+        <li><a href="/news/update/820">클라이언트 1.2.422(2) 업데이트 안내</a></li>
+        <li><a href="/news/update/819">클라이언트 1.2.422 업데이트 안내 (이벤트)</a></li>
+        <li><a href="/news/update/818">클라이언트 1.2.422 업데이트 안내 (컨텐츠)</a></li>
+        <li><a href="/news/update/816">클라이언트 1.2.421 업데이트 안내</a></li>
+      </ul>
+    `;
+    const crawlTitles: Record<string, { title: string; date: string }> = {
+      "820": { title: "클라이언트 1.2.422(2) 업데이트 안내", date: "2026.12.20" },
+      "819": { title: "클라이언트 1.2.422 업데이트 안내 (이벤트)", date: "2026.12.17" },
+      "818": { title: "클라이언트 1.2.422 업데이트 안내 (컨텐츠)", date: "2026.12.17" },
+    };
+    const crawlFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/News/Update")) {
+        return new Response(crawlListHtml, { status: 200 });
+      }
+      const id = url.split("/").at(-1)!;
+      const meta = crawlTitles[id];
+      return new Response(
+        `<div class="contents_wrap"><div class="qs_info_wrap"><p>${meta.date}</p></div><h1 class="qs_title">${meta.title}</h1><div class="new_board_con"><p>크롤 본문 ${id}</p></div></div>`,
+        { status: 200 },
+      );
+    });
+
+    const crawlRes = await fetchLatestLiveNoticeViaCrawl(crawlFetch);
+
+    expect(crawlRes.title).toBe("클라이언트 1.2.422 업데이트 안내");
+    expect(crawlRes.publishedAt).toBe("2026-12-17");
+    expect(crawlRes.latestRevisionDate).toBe("2026-12-20");
+    expect(crawlRes.bodyText).toContain("## 클라이언트 1.2.422(2) 업데이트 안내");
+    expect(crawlRes.bodyText).toContain("크롤 본문 820");
+    expect(crawlRes.bodyText).toContain("크롤 본문 819");
+    expect(crawlRes.bodyText).toContain("크롤 본문 818");
+    expect(crawlRes.bodyText).not.toContain("816");
+    expect(crawlRes.sourceNotices).toEqual([
+      {
+        title: "클라이언트 1.2.422(2) 업데이트 안내",
+        url: "https://maplestory.nexon.com/news/update/820",
+      },
+      {
+        title: "클라이언트 1.2.422 업데이트 안내 (이벤트)",
+        url: "https://maplestory.nexon.com/news/update/819",
+      },
+      {
+        title: "클라이언트 1.2.422 업데이트 안내 (컨텐츠)",
+        url: "https://maplestory.nexon.com/news/update/818",
+      },
+    ]);
+  });
+
+  it("groups parenthesized 1.2.209(2) minor notices with sibling 1.2.209 notices and loads preserved notices by base version", async () => {
+    const minorHotfixListHtml = `
+      <div class="test_world_list01">
+        <ul>
+          <li><a href="/testworld/news/all/214">[패치완료] 12/15(화) ver1.2.209(2) 패치</a></li>
+          <li><a href="/testworld/news/all/211">수정 클라이언트 1.2.209 릴리즈(이벤트)</a></li>
+          <li><a href="/testworld/news/all/208">클라이언트 1.2.208 릴리즈</a></li>
+        </ul>
+      </div>
+    `;
+    const listMockFetch = vi.fn<typeof fetch>(
+      async () => new Response(minorHotfixListHtml, { status: 200 }),
+    );
+    const listed = await listLatestTestworldNotices(listMockFetch);
+    expect(listed.map((n) => n.url)).toEqual([
+      "https://maplestory.nexon.com/testworld/news/all/214",
+      "https://maplestory.nexon.com/testworld/news/all/211",
+    ]);
+    expect(listed.every((n) => n.version === "1.2.209")).toBe(true);
+
+    const loadPreservedNotices = vi.fn(async (_version: string) => [
+      {
+        title: "수정 클라이언트 1.2.209 릴리즈(이벤트)",
+        url: "https://maplestory.nexon.com/testworld/news/all/211",
+      },
+      {
+        title: "클라이언트 1.2.209 릴리즈(컨텐츠, 개선사항)",
+        url: "https://maplestory.nexon.com/testworld/news/all/210",
+      },
+      {
+        title: "클라이언트 1.2.209 릴리즈(메카닉 리마스터)",
+        url: "https://maplestory.nexon.com/testworld/news/all/209",
+      },
+      {
+        title: "클라이언트 1.2.208 릴리즈",
+        url: "https://maplestory.nexon.com/testworld/news/all/208",
+      },
+    ]);
+
+    const detailMockFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/testworld/main")) {
+        return new Response(minorHotfixListHtml, { status: 200 });
+      }
+      const id = url.split("/").at(-1);
+      const dateStr = id === "214" ? "2026.12.15" : "2026.12.12";
+      return new Response(
+        `<div class="contents_wrap"><div class="qs_info_wrap"><p class="last">${dateStr}</p></div><div class="new_board_con"><h1>클라이언트 1.2.209</h1><p>본문 ${id}</p></div></div>`,
+        { status: 200 },
+      );
+    });
+
+    const notice = await fetchLatestTestworldNotice(detailMockFetch, {
+      loadPreservedNotices,
+    });
+
+    expect(loadPreservedNotices).toHaveBeenCalledWith("1.2.209");
+    expect(notice.title).toBe("클라이언트 1.2.209 테스트월드 릴리즈");
+    expect(notice.bodyText).toContain("## [패치완료] 12/15(화) ver1.2.209(2) 패치");
+    expect(notice.bodyText).toContain("본문 214");
+    expect(notice.bodyText).toContain("본문 211");
+    expect(notice.bodyText).toContain("본문 210");
+    expect(notice.bodyText).toContain("본문 209");
+    expect(notice.bodyText).not.toContain("본문 208");
+    expect(notice.sourceNotices).toEqual([
+      {
+        title: "[패치완료] 12/15(화) ver1.2.209(2) 패치",
+        url: "https://maplestory.nexon.com/testworld/news/all/214",
+      },
+      {
+        title: "수정 클라이언트 1.2.209 릴리즈(이벤트)",
+        url: "https://maplestory.nexon.com/testworld/news/all/211",
+      },
+      {
+        title: "클라이언트 1.2.209 릴리즈(컨텐츠, 개선사항)",
+        url: "https://maplestory.nexon.com/testworld/news/all/210",
+      },
+      {
+        title: "클라이언트 1.2.209 릴리즈(메카닉 리마스터)",
+        url: "https://maplestory.nexon.com/testworld/news/all/209",
+      },
+    ]);
+    expect(notice.publishedAt).toBe("2026-12-12");
+    expect(notice.latestRevisionDate).toBe("2026-12-15");
+  });
+
+  it("accepts parenthesized minor testworld patch titles and rejects non-patch variants", () => {
+    expect(
+      isTestworldPatchNoticeTitle("[패치완료] 12/15(화) ver1.2.209(2) 패치"),
+    ).toBe(true);
+    expect(
+      isTestworldPatchNoticeTitle("클라이언트 1.2.209(2) 테스트월드 감사 인사"),
+    ).toBe(false);
+  });
+});
