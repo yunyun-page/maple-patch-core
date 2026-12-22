@@ -105,7 +105,7 @@ export function buildPatchOverviewSlide(
               key={idx}
               className="grid grid-cols-[1.75rem_1fr] items-baseline gap-x-2.5 py-3.5 first:pt-0 last:pb-0"
             >
-              <span className="text-xs sm:text-[0.8125rem] font-bold tabular-nums text-[var(--accent)]">
+              <span className="text-xs sm:text-[0.8125rem] font-extrabold tabular-nums text-[var(--accent)]">
                 0{idx + 1}
               </span>
               <span className="min-w-0 ko-wrap">{line}</span>
