@@ -5,11 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "astro dev",
-    "build": "astro build",
+    "build": "astro build && tsx scripts/sync-csp.ts",
     "check": "astro check",
     "preview": "wrangler dev",
-    "deploy": "astro build && wrangler deploy",
+    "deploy": "npm run build && wrangler deploy",
     "ingest": "tsx scripts/ingest.ts",
+    "ingest:alert": "tsx scripts/ingest-alert.ts",
     "rescore": "tsx scripts/rescore.ts",
     "rebuild-index": "tsx scripts/rebuild-index.ts",
     "verify:live": "tsx scripts/verify-live.ts",
@@ -21,18 +22,22 @@
     "@google/genai": "^1.0.0",
     "@tailwindcss/vite": "^4.3.5",
     "astro": "^7.4.14",
-    "cheerio": "^1.0.0",
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "tailwindcss": "^4.3.5",
     "zod": "^4.6.7"
   },
+  "overrides": {
+    "css-what": "^8.1.0",
+    "parse5": "^8.1.1"
+  },
   "devDependencies": {
     "@astrojs/check": "^0.9.4",
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
+    "cheerio": "^1.0.0",
     "tsx": "^4.19.3",
     "typescript": "^5.8.3",
     "vitest": "^5.1.2",

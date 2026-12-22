@@ -766,4 +766,75 @@ describe("validateAndNormalizePatch", () => {
       true,
     );
   });
+
+  it("ignores Object.prototype keys in category, changeType, and diff_from_prev alias lookups", () => {
+    const { patch } = validateAndNormalizePatch({
+      ...basePatch,
+      diff_from_prev: [
+        {
+          categories: ["toString", "constructor"],
+          summary: "수정 공지 테스트",
+          detail: "상세 내역",
+          severity: "minor" as const,
+          changeType: "valueOf",
+        },
+      ],
+      items: [
+        {
+          id: "proto-key-item",
+          baseScore: 50,
+          categories: ["constructor"] as unknown as readonly ["archive"],
+          title: "프로토타입 키 방어 테스트",
+          summary: "alias 조회가 Object.prototype을 타지 않아야 합니다.",
+          details: [],
+          persona_impacts: [],
+          warnings: [],
+          changeType: "toString" as unknown as "modified",
+          diff_from_prev: null,
+        },
+      ],
+    });
+
+    expect(patch.items[0].categories).toEqual(["archive"]);
+    expect(patch.items[0].changeType).toBeUndefined();
+    expect(patch.diff_from_prev[0].categories).toEqual([
+      "toString",
+      "constructor",
+    ]);
+    expect(typeof patch.diff_from_prev[0].categories[0]).toBe("string");
+    expect(["added", "modified"]).toContain(patch.diff_from_prev[0].changeType);
+  });
+
+  it("does not replace persona_impacts.impact with Object.prototype methods when given prototype keys", () => {
+    let caught: unknown;
+    try {
+      validateAndNormalizePatch({
+        ...basePatch,
+        items: [
+          {
+            id: "proto-impact-item",
+            baseScore: 50,
+            categories: ["archive"] as const,
+            title: "영향도 프로토타입 키 테스트",
+            summary: "valueOf가 함수로 치환되지 않아야 합니다.",
+            details: [],
+            persona_impacts: [
+              {
+                group: "all" as const,
+                impact: "valueOf" as unknown as "neutral",
+                reason: "프로토타입 키 테스트",
+              },
+            ],
+            warnings: [],
+            diff_from_prev: null,
+          },
+        ],
+      });
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(Error);
+    expect(String(caught)).not.toContain("received function");
+  });
 });

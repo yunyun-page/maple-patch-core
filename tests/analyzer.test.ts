@@ -1878,3 +1878,128 @@ describe("analyzePatchWithOpenRouter & analyzePatch", () => {
     );
   });
 });
+
+describe("authoritative metadata isolation in Pass 1", () => {
+  const INERT_URL = "https://example.invalid/inert-notice";
+
+  it("drops LLM-injected sourceNotices, updatedAt, and periodEnd in analyzePatchWithGemini", async () => {
+    const injectedJson = {
+      ...makeValidOpenRouterPatchJson(),
+      updatedAt: "2099-12-31",
+      periodEnd: "2099-12-31",
+      sourceNotices: [
+        { title: "Official Notice", url: INERT_URL },
+        {
+          title: "Spoofed Nexon Notice",
+          url: "https://maplestory.nexon.com/news/update/999999",
+        },
+      ],
+    };
+
+    const result = await analyzePatchWithGemini({
+      rawText: "테스트 패치노트",
+      version: "1.2.999",
+      server: "live",
+      sourceUrl: "https://maplestory.nexon.com/news/update/999",
+      patchId: "1.2.999-live",
+      publishedAt: "2026-12-07",
+      apiKey: "test-gemini-key",
+      enableSecondPassRefinement: false,
+      geminiGenerateImpl: async () => ({
+        text: JSON.stringify(injectedJson),
+        modelVersion: "gemini-4-hydrogen-001",
+      }),
+    });
+
+    expect(result.patch.sourceNotices).toBeUndefined();
+    expect(result.patch.updatedAt).toBe("2026-12-07");
+    expect(result.patch.periodEnd).toBeUndefined();
+  });
+
+  it("drops LLM-injected sourceNotices, updatedAt, and periodEnd in analyzePatchWithOpenRouter", async () => {
+    const injectedJson = {
+      ...makeValidOpenRouterPatchJson(),
+      updatedAt: "2099-12-31",
+      periodEnd: "2099-12-31",
+      sourceNotices: [{ title: "Official Notice", url: INERT_URL }],
+    };
+
+    const mockFetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          model: "stealth/tinsel-alpha",
+          choices: [
+            {
+              finish_reason: "stop",
+              message: { content: JSON.stringify(injectedJson) },
+            },
+          ],
+          usage: {
+            prompt_tokens: 100,
+            completion_tokens: 50,
+            total_tokens: 150,
+            cost: 0,
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const result = await analyzePatchWithOpenRouter({
+      rawText: "테스트 패치노트",
+      version: "1.2.999",
+      server: "live",
+      sourceUrl: "https://maplestory.nexon.com/news/update/999",
+      patchId: "1.2.999-live",
+      publishedAt: "2026-12-07",
+      apiKey: "test-or-key",
+      fetchImpl: mockFetch as unknown as typeof fetch,
+      retryDelayMs: 0,
+      enableSecondPassRefinement: false,
+    });
+
+    expect(result.patch.sourceNotices).toBeUndefined();
+    expect(result.patch.updatedAt).toBe("2026-12-07");
+    expect(result.patch.periodEnd).toBeUndefined();
+  });
+
+  it("preserves authoritative options.sourceNotices on multi-notice ingests and overrides LLM output", async () => {
+    const authoritativeNotices = [
+      {
+        title: "클라이언트 1.2.999 업데이트 안내 (이벤트)",
+        url: "https://maplestory.nexon.com/news/update/999",
+      },
+      {
+        title: "클라이언트 1.2.999 업데이트 안내 (컨텐츠)",
+        url: "https://maplestory.nexon.com/news/update/998",
+      },
+    ];
+
+    const injectedJson = {
+      ...makeValidOpenRouterPatchJson(),
+      sourceNotices: [{ title: "Injected", url: INERT_URL }],
+    };
+
+    const result = await analyzePatchWithGemini({
+      rawText: "테스트 패치노트",
+      version: "1.2.999",
+      server: "live",
+      sourceUrl: "https://maplestory.nexon.com/news/update/999",
+      sourceNotices: authoritativeNotices,
+      patchId: "1.2.999-live",
+      publishedAt: "2026-12-07",
+      updatedAt: "2026-12-08",
+      periodEnd: "2026-12-14",
+      apiKey: "test-gemini-key",
+      enableSecondPassRefinement: false,
+      geminiGenerateImpl: async () => ({
+        text: JSON.stringify(injectedJson),
+        modelVersion: "gemini-4-hydrogen-001",
+      }),
+    });
+
+    expect(result.patch.sourceNotices).toEqual(authoritativeNotices);
+    expect(result.patch.updatedAt).toBe("2026-12-08");
+    expect(result.patch.periodEnd).toBe("2026-12-14");
+  });
+});

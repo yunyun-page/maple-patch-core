@@ -71,6 +71,35 @@ export function findActiveTestworldPatch(
 }
 
 /**
+ * 대상 본섭 패치에 대응하는 직전 테스트월드 패치를 찾습니다.
+ * 직전 본섭 패치 발행일보다 엄격히 이후이면서 대상 본섭 발행일 이하(동일 날짜 포함)인
+ * 최신 테섭 엔트리를 선택합니다. 테섭 공식 운영 종료일(periodEnd) 경과 여부는 무시합니다.
+ */
+export function findPrecedingTestworldPatch(params: {
+  targetLivePatchId?: string;
+  targetLivePublishedAt: string;
+  existingEntries: PatchIndexEntry[];
+}): PatchIndexEntry | null {
+  const sorted = [...params.existingEntries].sort(comparePatchRecency);
+  const priorLive =
+    sorted.find(
+      (entry) =>
+        entry.server === "live" &&
+        entry.id !== params.targetLivePatchId &&
+        entry.publishedAt <= params.targetLivePublishedAt,
+    ) ?? null;
+
+  return (
+    sorted.find(
+      (entry) =>
+        entry.server === "test" &&
+        entry.publishedAt <= params.targetLivePublishedAt &&
+        (!priorLive || entry.publishedAt > priorLive.publishedAt),
+    ) ?? null
+  );
+}
+
+/**
  * 테섭 메인 패치가 올라온 주간에는 이전 본섭 패치의 자동 갱신을 정지합니다.
  * 단, 새 본섭 정식 패치(publishedAt >= activeTest.publishedAt)가 올라오거나,
  * 테섭 공식 운영기간(periodEnd)이 종료되었거나, --force가 지정되면 정상 수집을 허용합니다.

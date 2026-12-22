@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import http from "node:http";
+import https from "node:https";
+import tls from "node:tls";
+import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import * as cheerio from "cheerio";
+import type { AnyNode, Element } from "domhandler";
 import { extractLatestRevisionDate } from "../algorithms/revisions";
 import {
   DEFAULT_FETCH_TIMEOUT_MS,
@@ -9,6 +14,7 @@ import {
   fetchUpdateNoticeDetail,
   isNexonMaintenanceError,
   listUpdateNotices,
+  type NexonUpdateNoticeItem,
 } from "./nexonApi";
 
 export class GameMaintenanceError extends Error {
@@ -196,22 +202,87 @@ export function extractRevisionNotes(rawText: string): string[] {
   return results;
 }
 
-function tableToMarkdown($: cheerio.CheerioAPI, tableEl: Parameters<typeof $>[0]): string {
+const SKIPPED_TAG_NAMES = new Set(["script", "style", "noscript", "iframe"]);
+const BLOCK_TAG_NAMES = new Set([
+  "p",
+  "div",
+  "li",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+]);
+const TR_TAG_NAMES = new Set(["tr"]);
+const CELL_TAG_NAMES = new Set(["th", "td"]);
+const QS_INFO_WRAP_RE = /(?:^|\s)qs_info_wrap(?:\s|$)/;
+
+function isElementNode(node: AnyNode): node is Element {
+  return node.type === "tag" || node.type === "script" || node.type === "style";
+}
+
+function shouldSkipElement(node: Element): boolean {
+  if (SKIPPED_TAG_NAMES.has(node.name)) return true;
+  const className = node.attribs?.class;
+  return Boolean(className && QS_INFO_WRAP_RE.test(className));
+}
+
+function collectPlainText(node: AnyNode, out: string[]): void {
+  if (node.type === "text") {
+    out.push(node.data);
+    return;
+  }
+  if (node.type === "comment") {
+    return;
+  }
+  if (isElementNode(node) && shouldSkipElement(node)) {
+    return;
+  }
+  if ("children" in node && Array.isArray(node.children)) {
+    for (const child of node.children) {
+      collectPlainText(child, out);
+    }
+  }
+}
+
+function collectDescendantElements(
+  parent: Element,
+  tagNames: ReadonlySet<string>,
+  out: Element[],
+): void {
+  for (const child of parent.children) {
+    if (!isElementNode(child) || shouldSkipElement(child)) {
+      continue;
+    }
+    if (tagNames.has(child.name)) {
+      out.push(child);
+    }
+    if (child.children.length > 0) {
+      collectDescendantElements(child, tagNames, out);
+    }
+  }
+}
+
+function tableNodeToMarkdown(tableEl: Element): string {
   const rows: string[][] = [];
-  $(tableEl)
-    .find("tr")
-    .each((_, tr) => {
-      const cells: string[] = [];
-      $(tr)
-        .find("th, td")
-        .each((__, cell) => {
-          const text = $(cell).text().replace(/\s+/g, " ").trim();
-          cells.push(text.replace(/\|/g, "\\|"));
-        });
-      if (cells.length > 0) {
-        rows.push(cells);
-      }
-    });
+  const trElements: Element[] = [];
+  collectDescendantElements(tableEl, TR_TAG_NAMES, trElements);
+
+  for (const tr of trElements) {
+    const cellElements: Element[] = [];
+    collectDescendantElements(tr, CELL_TAG_NAMES, cellElements);
+    const cells: string[] = [];
+    for (const cell of cellElements) {
+      const parts: string[] = [];
+      collectPlainText(cell, parts);
+      const text = parts.join("").replace(/\s+/g, " ").trim();
+      cells.push(text.replace(/\|/g, "\\|"));
+    }
+    if (cells.length > 0) {
+      rows.push(cells);
+    }
+  }
 
   if (rows.length === 0) return "";
   const colCount = Math.max(...rows.map((r) => r.length));
@@ -223,6 +294,55 @@ function tableToMarkdown($: cheerio.CheerioAPI, tableEl: Parameters<typeof $>[0]
   const sep = `| ${Array(colCount).fill("---").join(" | ")} |`;
   const body = padded.slice(1).map((r) => `| ${r.join(" | ")} |`);
   return ["", header, sep, ...body, ""].join("\n");
+}
+
+function walkPatchNodes(nodes: AnyNode[], out: string[]): void {
+  for (const node of nodes) {
+    if (node.type === "text") {
+      out.push(node.data);
+      continue;
+    }
+    if (node.type === "comment") {
+      continue;
+    }
+    if (isElementNode(node)) {
+      if (shouldSkipElement(node)) {
+        continue;
+      }
+      const tag = node.name;
+      if (tag === "table") {
+        const md = tableNodeToMarkdown(node);
+        out.push("\n", md, "\n");
+        continue;
+      }
+      if (tag === "br") {
+        out.push("\n");
+        continue;
+      }
+      if (node.children.length > 0) {
+        walkPatchNodes(node.children, out);
+      }
+      if (BLOCK_TAG_NAMES.has(tag)) {
+        out.push("\n");
+      }
+      continue;
+    }
+    if ("children" in node && Array.isArray(node.children)) {
+      walkPatchNodes(node.children, out);
+    }
+  }
+}
+
+function extractRootText(rootNodes: AnyNode[]): string {
+  const out: string[] = [];
+  for (const rootNode of rootNodes) {
+    if ("children" in rootNode && Array.isArray(rootNode.children)) {
+      walkPatchNodes(rootNode.children, out);
+    } else if (rootNode.type === "text") {
+      out.push(rootNode.data);
+    }
+  }
+  return out.join("");
 }
 
 function resolveUrl(src: string, baseUrl: string): string {
@@ -321,20 +441,9 @@ export function parsePatchHtml(
     }
   });
 
-  // Preserve tables as markdown before extracting text
-  root.find("table").each((_, table) => {
-    const md = tableToMarkdown($, table);
-    $(table).replaceWith(`\n${md}\n`);
-  });
-
-  root.find("br").replaceWith("\n");
-  root.find("p, div, li, h1, h2, h3, h4, h5, h6").each((_, el) => {
-    $(el).append("\n");
-  });
-
+  // Read-only DOM traversal preserving markdown tables and block/line breaks
   const rawText = stripTransientBoardMeta(
-    root
-      .text()
+    extractRootText(root.toArray())
       .replace(/\r\n/g, "\n")
       .replace(/[ \t]+\n/g, "\n")
       .replace(/\n{3,}/g, "\n\n")
@@ -362,21 +471,511 @@ export function parsePatchHtml(
   };
 }
 
-export async function fetchPatchNotice(
-  url: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<FetchedPatchNotice> {
-  const res = await fetchImpl(url, {
+export interface CrawlProxyOptions {
+  /** Optional HTTP(S) egress proxy URL (defaults to INGEST_CRAWL_PROXY_URL env var). */
+  proxyUrl?: string;
+  /** Optional custom proxy fetch transport (primarily for unit testing). */
+  proxyFetchImpl?: typeof fetch;
+}
+
+const ALLOWED_CRAWL_PROXY_HOST = "maplestory.nexon.com";
+const MAX_PROXY_REDIRECTS = 5;
+
+/**
+ * Restricts crawl proxy routing strictly to maplestory.nexon.com HTTPS HTML fetches.
+ * Never routes open.api.nexon.com, Gemini API, or arbitrary hosts through the crawl proxy.
+ */
+export function isAllowedCrawlProxyTarget(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return (
+      parsed.protocol === "https:" &&
+      parsed.hostname.toLowerCase() === ALLOWED_CRAWL_PROXY_HOST
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Redacts proxy URLs, embedded credentials, and proxy hostnames from logs,
+ * error messages, step summaries, and GitHub Issue bodies.
+ */
+export function redactProxySecrets(text: string, proxyUrl?: string): string {
+  let sanitized = text;
+  const candidate = (proxyUrl ?? process.env.INGEST_CRAWL_PROXY_URL ?? "").trim();
+  if (candidate) {
+    sanitized = sanitized.split(candidate).join("[redacted-proxy]");
+    try {
+      const parsed = new URL(candidate);
+      const tokens = new Set<string>();
+      if (parsed.username) {
+        tokens.add(parsed.username);
+        try {
+          tokens.add(decodeURIComponent(parsed.username));
+        } catch {
+          // ignore malformed percent encoding
+        }
+      }
+      if (parsed.password) {
+        tokens.add(parsed.password);
+        try {
+          tokens.add(decodeURIComponent(parsed.password));
+        } catch {
+          // ignore malformed percent encoding
+        }
+      }
+      if (parsed.host) tokens.add(parsed.host);
+      if (parsed.hostname) tokens.add(parsed.hostname);
+      for (const token of [...tokens].sort((a, b) => b.length - a.length)) {
+        if (token.length >= 3) {
+          sanitized = sanitized.split(token).join("[redacted-proxy]");
+        }
+      }
+    } catch {
+      // candidate was not a valid URL; raw string replacement already applied
+    }
+  }
+  // Redact any generic credential-bearing URLs (e.g. http://user:pass@host:port)
+  sanitized = sanitized.replace(
+    /\bhttps?:\/\/[^\s/@]+:[^\s/@]*@[^\s/]+/gi,
+    "[redacted-proxy]",
+  );
+  return sanitized;
+}
+
+function sanitizeProxyError(err: unknown, proxyUrl: string): Error {
+  const rawMessage = err instanceof Error ? err.message : String(err);
+  const redacted = redactProxySecrets(rawMessage, proxyUrl);
+  const wrapped = new Error(`egress 프록시 요청 실패: ${redacted}`);
+  if (err instanceof Error && err.name === "AbortError") {
+    wrapped.name = "AbortError";
+  } else if (err instanceof Error && err.name === "TimeoutError") {
+    wrapped.name = "TimeoutError";
+  }
+  return wrapped;
+}
+
+function toPlainHeaders(headersInit?: HeadersInit): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!headersInit) return out;
+  const headers = new Headers(headersInit);
+  for (const [key, value] of headers.entries()) {
+    out[key] = value;
+  }
+  return out;
+}
+
+function decodeResponseBuffer(
+  buffer: Buffer,
+  contentEncoding: string | undefined,
+): Buffer {
+  const enc = (contentEncoding ?? "").toLowerCase().trim();
+  if (!enc || enc === "identity") return buffer;
+  try {
+    if (enc === "gzip") return gunzipSync(buffer);
+    if (enc === "deflate") return inflateSync(buffer);
+    if (enc === "br") return brotliDecompressSync(buffer);
+  } catch {
+    return buffer;
+  }
+  return buffer;
+}
+
+function requestViaHttpConnectProxy(
+  targetUrl: string,
+  proxy: URL,
+  proxyRaw: string,
+  headers: Record<string, string>,
+  signal?: AbortSignal | null,
+): Promise<Response> {
+  return new Promise<Response>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(sanitizeProxyError(signal.reason ?? new Error("Aborted"), proxyRaw));
+      return;
+    }
+
+    const target = new URL(targetUrl);
+    const targetPort = target.port ? Number(target.port) : 443;
+    const proxyPort = proxy.port
+      ? Number(proxy.port)
+      : proxy.protocol === "https:"
+        ? 443
+        : 80;
+
+    const connectHeaders: Record<string, string> = {
+      Host: `${target.hostname}:${targetPort}`,
+    };
+    if (proxy.username || proxy.password) {
+      const user = decodeURIComponent(proxy.username);
+      const pass = decodeURIComponent(proxy.password);
+      connectHeaders["Proxy-Authorization"] =
+        `Basic ${Buffer.from(`${user}:${pass}`).toString("base64")}`;
+    }
+
+    let settled = false;
+    let activeTunnelSocket: tls.TLSSocket | null = null;
+    let activeTargetReq: http.ClientRequest | null = null;
+
+    const cleanup = () => {
+      if (signal) {
+        signal.removeEventListener("abort", onAbort);
+      }
+    };
+
+    const fail = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      activeTargetReq?.destroy();
+      activeTunnelSocket?.destroy();
+      connectReq.destroy();
+      reject(sanitizeProxyError(err, proxyRaw));
+    };
+
+    const onAbort = () => {
+      fail(signal?.reason ?? new Error("Request aborted"));
+    };
+
+    if (signal) {
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+
+    const connectOptions: http.RequestOptions = {
+      host: proxy.hostname,
+      port: proxyPort,
+      method: "CONNECT",
+      path: `${target.hostname}:${targetPort}`,
+      headers: connectHeaders,
+    };
+
+    const connectReq =
+      proxy.protocol === "https:"
+        ? https.request(connectOptions)
+        : http.request(connectOptions);
+
+    connectReq.on("error", fail);
+
+    connectReq.on("connect", (proxyRes, socket) => {
+      if (settled) {
+        socket.destroy();
+        return;
+      }
+      if (proxyRes.statusCode !== 200) {
+        socket.destroy();
+        fail(
+          new Error(
+            `프록시 CONNECT 터널 실패 (HTTP ${proxyRes.statusCode ?? "unknown"})`,
+          ),
+        );
+        return;
+      }
+
+      const tlsSocket = tls.connect({
+        socket,
+        servername: target.hostname,
+      });
+      activeTunnelSocket = tlsSocket;
+      tlsSocket.on("error", fail);
+
+      const targetReq = https.request(
+        {
+          host: target.hostname,
+          port: targetPort,
+          method: "GET",
+          path: `${target.pathname}${target.search}`,
+          headers: {
+            ...headers,
+            Host: target.host,
+          },
+          agent: false,
+          createConnection: () => tlsSocket,
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (chunk: Buffer | string) => {
+            chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+          });
+          res.on("error", fail);
+          res.on("end", () => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            const rawBuffer = Buffer.concat(chunks);
+            const contentEncoding =
+              typeof res.headers["content-encoding"] === "string"
+                ? res.headers["content-encoding"]
+                : undefined;
+            const decoded = decodeResponseBuffer(rawBuffer, contentEncoding);
+            const responseHeaders = new Headers();
+            for (const [k, v] of Object.entries(res.headers)) {
+              if (k.toLowerCase() === "content-encoding") continue;
+              if (Array.isArray(v)) {
+                for (const item of v) responseHeaders.append(k, item);
+              } else if (typeof v === "string") {
+                responseHeaders.set(k, v);
+              }
+            }
+            resolve(
+              new Response(new Uint8Array(decoded), {
+                status: res.statusCode ?? 502,
+                statusText: res.statusMessage ?? "",
+                headers: responseHeaders,
+              }),
+            );
+          });
+        },
+      );
+
+      activeTargetReq = targetReq;
+      targetReq.on("error", fail);
+      targetReq.end();
+    });
+
+    connectReq.end();
+  });
+}
+
+/**
+ * Creates a fetch-compatible HTTP(S) proxy transport restricted strictly to
+ * maplestory.nexon.com HTTPS requests with credential redaction on all errors.
+ */
+export function createCrawlProxyFetch(proxyUrl: string): typeof fetch {
+  let parsedProxy: URL;
+  try {
+    parsedProxy = new URL(proxyUrl);
+  } catch {
+    throw new Error("INGEST_CRAWL_PROXY_URL 형식이 올바르지 않습니다.");
+  }
+  if (parsedProxy.protocol !== "http:" && parsedProxy.protocol !== "https:") {
+    throw new Error(
+      "INGEST_CRAWL_PROXY_URL은 http:// 또는 https:// 프로토콜만 지원합니다.",
+    );
+  }
+
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    let currentUrl =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+
+    const headers = toPlainHeaders(init?.headers);
+
+    for (let redirectCount = 0; redirectCount <= MAX_PROXY_REDIRECTS; redirectCount++) {
+      if (!isAllowedCrawlProxyTarget(currentUrl)) {
+        throw new Error(
+          `크롤링 egress 프록시는 ${ALLOWED_CRAWL_PROXY_HOST} HTTPS 요청에만 사용할 수 있습니다.`,
+        );
+      }
+
+      const res = await requestViaHttpConnectProxy(
+        currentUrl,
+        parsedProxy,
+        proxyUrl,
+        headers,
+        init?.signal,
+      );
+
+      const location = res.headers.get("location");
+      if (
+        location &&
+        (res.status === 301 ||
+          res.status === 302 ||
+          res.status === 303 ||
+          res.status === 307 ||
+          res.status === 308)
+      ) {
+        currentUrl = new URL(location, currentUrl).toString();
+        continue;
+      }
+
+      return res;
+    }
+
+    throw new Error("egress 프록시 요청 실패: 최대 리다이렉트 횟수를 초과했습니다.");
+  }) as typeof fetch;
+}
+
+async function crawlFetchWithProxyFallback(params: {
+  url: string;
+  label: string;
+  fetchImpl?: typeof fetch;
+  proxyOptions?: CrawlProxyOptions;
+}): Promise<Response> {
+  const fetchImpl = params.fetchImpl ?? fetch;
+  const directRes = await fetchImpl(params.url, {
     headers: CRAWL_HEADERS,
     signal: AbortSignal.timeout(DEFAULT_FETCH_TIMEOUT_MS),
   });
 
-  if (!res.ok) {
-    throw formatCrawlHttpError("공지 페이지 요청 실패", res, url);
+  if (directRes.ok) {
+    return directRes;
   }
+
+  const directErr = formatCrawlHttpError(params.label, directRes, params.url);
+  if (!isCloudflareBlockError(directErr)) {
+    throw directErr;
+  }
+
+  const configuredProxyUrl = (
+    params.proxyOptions?.proxyUrl ??
+    process.env.INGEST_CRAWL_PROXY_URL ??
+    ""
+  ).trim();
+  const hasProxyTransport = Boolean(
+    params.proxyOptions?.proxyFetchImpl || configuredProxyUrl,
+  );
+  if (!hasProxyTransport || !isAllowedCrawlProxyTarget(params.url)) {
+    throw directErr;
+  }
+
+  const proxyFetch =
+    params.proxyOptions?.proxyFetchImpl ??
+    createCrawlProxyFetch(configuredProxyUrl);
+
+  console.warn(
+    `[fetcher] 직접 크롤링 403 차단 감지 — egress 프록시로 1회 재시도합니다: ${params.url}`,
+  );
+
+  let proxyRes: Response;
+  try {
+    proxyRes = await proxyFetch(params.url, {
+      headers: CRAWL_HEADERS,
+      signal: AbortSignal.timeout(DEFAULT_FETCH_TIMEOUT_MS),
+    });
+  } catch (err) {
+    throw sanitizeProxyError(err, configuredProxyUrl);
+  }
+
+  if (!proxyRes.ok) {
+    throw formatCrawlHttpError(params.label, proxyRes, params.url);
+  }
+
+  return proxyRes;
+}
+
+export async function fetchPatchNotice(
+  url: string,
+  fetchImpl: typeof fetch = fetch,
+  proxyOptions?: CrawlProxyOptions,
+): Promise<FetchedPatchNotice> {
+  const res = await crawlFetchWithProxyFallback({
+    url,
+    label: "공지 페이지 요청 실패",
+    fetchImpl,
+    proxyOptions,
+  });
 
   const html = await res.text();
   return parsePatchHtml(html, url, { source: "html-crawl" });
+}
+
+export interface LiveNoticeLink {
+  noticeId: number;
+  url: string;
+  title: string;
+}
+
+export interface LiveNoticeApiCandidate {
+  source: "nexon-api";
+  version: string | null;
+  primaryTitle: string;
+  publishedAt?: string;
+  notices: NexonUpdateNoticeItem[];
+}
+
+export interface LiveNoticeCrawlCandidate {
+  source: "html-crawl";
+  version: string | null;
+  primaryTitle: string;
+  publishedAt?: string;
+  notices: LiveNoticeLink[];
+}
+
+export type LiveNoticeCandidate =
+  | LiveNoticeApiCandidate
+  | LiveNoticeCrawlCandidate;
+
+export interface InspectLatestLiveNoticeOptions extends CrawlProxyOptions {
+  preferCrawl?: boolean;
+  apiKey?: string;
+  fetchImpl?: typeof fetch;
+}
+
+export async function inspectLatestLiveNoticeFromApi(options?: {
+  apiKey?: string;
+  fetchImpl?: typeof fetch;
+}): Promise<LiveNoticeApiCandidate> {
+  const fetchImpl = options?.fetchImpl ?? fetch;
+  const notices = await listUpdateNotices(options?.apiKey, fetchImpl);
+  if (notices.length === 0) {
+    throw new Error("Nexon Open API 업데이트 공지 목록이 비어 있습니다.");
+  }
+
+  const latestVersion = extractVersionFromTitle(notices[0].title);
+  const sameVersionNotices = latestVersion
+    ? notices.filter(
+        (notice) => extractVersionFromTitle(notice.title) === latestVersion,
+      )
+    : [notices[0]];
+
+  const publishedDates = sameVersionNotices
+    .map((item) => (item.date ? item.date.slice(0, 10) : undefined))
+    .filter((date): date is string => Boolean(date))
+    .sort();
+  const publishedAt = publishedDates[0];
+
+  return {
+    source: "nexon-api",
+    version: latestVersion,
+    primaryTitle: sameVersionNotices[0].title,
+    ...(publishedAt ? { publishedAt } : {}),
+    notices: sameVersionNotices,
+  };
+}
+
+async function loadLiveApiNoticeDetails(
+  candidate: LiveNoticeApiCandidate,
+  options?: { apiKey?: string; fetchImpl?: typeof fetch },
+): Promise<FetchedPatchNotice> {
+  const fetchImpl = options?.fetchImpl ?? fetch;
+
+  if (candidate.notices.length === 1 || !candidate.version) {
+    const targetId = candidate.notices[0].notice_id;
+    const detail = await fetchUpdateNoticeDetail(
+      targetId,
+      options?.apiKey,
+      fetchImpl,
+    );
+    const publishedAt = detail.date ? detail.date.slice(0, 10) : undefined;
+    return parsePatchHtml(detail.contents, detail.url, {
+      titleOverride: detail.title,
+      publishedAt,
+      noticeId: targetId,
+      source: "nexon-api",
+    });
+  }
+
+  const fetched = await Promise.all(
+    candidate.notices.map(async (item) => {
+      const detail = await fetchUpdateNoticeDetail(
+        item.notice_id,
+        options?.apiKey,
+        fetchImpl,
+      );
+      const publishedAt = detail.date ? detail.date.slice(0, 10) : undefined;
+      return parsePatchHtml(detail.contents, detail.url, {
+        titleOverride: detail.title,
+        publishedAt,
+        noticeId: item.notice_id,
+        source: "nexon-api",
+      });
+    }),
+  );
+
+  return combineLiveSplitNotices(fetched, candidate.version);
 }
 
 export async function fetchPatchNoticeFromApi(options?: {
@@ -401,71 +1000,27 @@ export async function fetchPatchNoticeFromApi(options?: {
     });
   }
 
-  const notices = await listUpdateNotices(options?.apiKey, fetchImpl);
-  if (notices.length === 0) {
-    throw new Error("Nexon Open API 업데이트 공지 목록이 비어 있습니다.");
-  }
-
-  const latestVersion = extractVersionFromTitle(notices[0].title);
-  const sameVersionNotices = latestVersion
-    ? notices.filter(
-        (notice) => extractVersionFromTitle(notice.title) === latestVersion,
-      )
-    : [notices[0]];
-
-  if (sameVersionNotices.length === 1) {
-    const targetId = sameVersionNotices[0].notice_id;
-    const detail = await fetchUpdateNoticeDetail(
-      targetId,
-      options?.apiKey,
-      fetchImpl,
-    );
-    const publishedAt = detail.date ? detail.date.slice(0, 10) : undefined;
-    return parsePatchHtml(detail.contents, detail.url, {
-      titleOverride: detail.title,
-      publishedAt,
-      noticeId: targetId,
-      source: "nexon-api",
-    });
-  }
-
-  const fetched = await Promise.all(
-    sameVersionNotices.map(async (item) => {
-      const detail = await fetchUpdateNoticeDetail(
-        item.notice_id,
-        options?.apiKey,
-        fetchImpl,
-      );
-      const publishedAt = detail.date ? detail.date.slice(0, 10) : undefined;
-      return parsePatchHtml(detail.contents, detail.url, {
-        titleOverride: detail.title,
-        publishedAt,
-        noticeId: item.notice_id,
-        source: "nexon-api",
-      });
-    }),
-  );
-
-  return combineLiveSplitNotices(fetched, latestVersion!);
-}
-
-interface LiveNoticeLink {
-  noticeId: number;
-  url: string;
-  title: string;
+  const candidate = await inspectLatestLiveNoticeFromApi({
+    apiKey: options?.apiKey,
+    fetchImpl,
+  });
+  return loadLiveApiNoticeDetails(candidate, {
+    apiKey: options?.apiKey,
+    fetchImpl,
+  });
 }
 
 async function listLatestLiveNoticeLinksViaCrawl(
   fetchImpl: typeof fetch = fetch,
+  proxyOptions?: CrawlProxyOptions,
 ): Promise<LiveNoticeLink[]> {
   const listUrl = "https://maplestory.nexon.com/News/Update";
-  const res = await fetchImpl(listUrl, {
-    headers: CRAWL_HEADERS,
-    signal: AbortSignal.timeout(DEFAULT_FETCH_TIMEOUT_MS),
+  const res = await crawlFetchWithProxyFallback({
+    url: listUrl,
+    label: "업데이트 목록 페이지 요청 실패",
+    fetchImpl,
+    proxyOptions,
   });
-  if (!res.ok) {
-    throw formatCrawlHttpError("업데이트 목록 페이지 요청 실패", res, listUrl);
-  }
 
   const html = await res.text();
   const $ = cheerio.load(html);
@@ -493,17 +1048,11 @@ async function listLatestLiveNoticeLinksViaCrawl(
   return links;
 }
 
-export async function fetchLatestLiveNoticeUrlViaCrawl(
+export async function inspectLatestLiveNoticeViaCrawl(
   fetchImpl: typeof fetch = fetch,
-): Promise<string> {
-  const links = await listLatestLiveNoticeLinksViaCrawl(fetchImpl);
-  return links[0].url;
-}
-
-export async function fetchLatestLiveNoticeViaCrawl(
-  fetchImpl: typeof fetch = fetch,
-): Promise<FetchedPatchNotice> {
-  const links = await listLatestLiveNoticeLinksViaCrawl(fetchImpl);
+  proxyOptions?: CrawlProxyOptions,
+): Promise<LiveNoticeCrawlCandidate> {
+  const links = await listLatestLiveNoticeLinksViaCrawl(fetchImpl, proxyOptions);
   const latestVersion = extractVersionFromTitle(links[0].title);
   const targetLinks = latestVersion
     ? links.filter(
@@ -511,14 +1060,141 @@ export async function fetchLatestLiveNoticeViaCrawl(
       )
     : [links[0]];
 
-  if (targetLinks.length === 1) {
-    return fetchPatchNotice(targetLinks[0].url, fetchImpl);
+  return {
+    source: "html-crawl",
+    version: latestVersion,
+    primaryTitle: targetLinks[0].title,
+    notices: targetLinks,
+  };
+}
+
+async function loadLiveCrawlNoticeDetails(
+  candidate: LiveNoticeCrawlCandidate,
+  fetchImpl: typeof fetch = fetch,
+  proxyOptions?: CrawlProxyOptions,
+): Promise<FetchedPatchNotice> {
+  if (candidate.notices.length === 1 || !candidate.version) {
+    return fetchPatchNotice(candidate.notices[0].url, fetchImpl, proxyOptions);
   }
 
   const fetched = await Promise.all(
-    targetLinks.map((link) => fetchPatchNotice(link.url, fetchImpl)),
+    candidate.notices.map((link) =>
+      fetchPatchNotice(link.url, fetchImpl, proxyOptions),
+    ),
   );
-  return combineLiveSplitNotices(fetched, latestVersion!);
+  return combineLiveSplitNotices(fetched, candidate.version);
+}
+
+export async function fetchLatestLiveNoticeUrlViaCrawl(
+  fetchImpl: typeof fetch = fetch,
+  proxyOptions?: CrawlProxyOptions,
+): Promise<string> {
+  const links = await listLatestLiveNoticeLinksViaCrawl(fetchImpl, proxyOptions);
+  return links[0].url;
+}
+
+export async function fetchLatestLiveNoticeViaCrawl(
+  fetchImpl: typeof fetch = fetch,
+  proxyOptions?: CrawlProxyOptions,
+): Promise<FetchedPatchNotice> {
+  const candidate = await inspectLatestLiveNoticeViaCrawl(
+    fetchImpl,
+    proxyOptions,
+  );
+  return loadLiveCrawlNoticeDetails(candidate, fetchImpl, proxyOptions);
+}
+
+/**
+ * 1단계: 본섭 최신 업데이트 공지 목록 메타데이터만 조회합니다(상세 본문 미수집).
+ * Nexon Open API 실패 시 HTML 목록 크롤링으로 폴백하며, 점검/Cloudflare 오류를 그대로 전파합니다.
+ */
+export async function inspectLatestLiveNoticeWithFallback(
+  options: InspectLatestLiveNoticeOptions = {},
+): Promise<LiveNoticeCandidate> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const proxyOptions: CrawlProxyOptions = {
+    proxyUrl: options.proxyUrl,
+    proxyFetchImpl: options.proxyFetchImpl,
+  };
+
+  let apiError: unknown = null;
+  if (!options.preferCrawl) {
+    try {
+      return await inspectLatestLiveNoticeFromApi({
+        apiKey: options.apiKey,
+        fetchImpl,
+      });
+    } catch (err) {
+      apiError = err;
+      const message = err instanceof Error ? err.message : String(err);
+      console.warn(
+        `[fetcher] Nexon Open API 사용 불가 (${message}) — HTML 크롤링으로 폴백합니다.`,
+      );
+    }
+  }
+
+  try {
+    return await inspectLatestLiveNoticeViaCrawl(fetchImpl, proxyOptions);
+  } catch (crawlErr) {
+    if (isNexonMaintenanceError(apiError)) {
+      throw new GameMaintenanceError(apiError, crawlErr);
+    }
+    throw crawlErr;
+  }
+}
+
+/**
+ * 2단계: 1단계에서 확보한 후보의 동일 버전 상세 공지 본문을 내려받아 파싱·병합합니다.
+ * 목록 요청을 반복하지 않으며, API 상세 조회 실패 시 후보 URL의 HTML 크롤링으로 폴백합니다.
+ */
+export async function fetchLiveNoticeDetails(
+  candidate: LiveNoticeCandidate,
+  options?: CrawlProxyOptions & { apiKey?: string; fetchImpl?: typeof fetch },
+): Promise<FetchedPatchNotice> {
+  const fetchImpl = options?.fetchImpl ?? fetch;
+  const proxyOptions: CrawlProxyOptions = {
+    proxyUrl: options?.proxyUrl,
+    proxyFetchImpl: options?.proxyFetchImpl,
+  };
+
+  if (candidate.source === "html-crawl") {
+    return loadLiveCrawlNoticeDetails(candidate, fetchImpl, proxyOptions);
+  }
+
+  try {
+    return await loadLiveApiNoticeDetails(candidate, {
+      apiKey: options?.apiKey,
+      fetchImpl,
+    });
+  } catch (apiError) {
+    const message = apiError instanceof Error ? apiError.message : String(apiError);
+    console.warn(
+      `[fetcher] Nexon Open API 사용 불가 (${message}) — HTML 크롤링으로 폴백합니다.`,
+    );
+    const crawlCandidate: LiveNoticeCrawlCandidate = {
+      source: "html-crawl",
+      version: candidate.version,
+      primaryTitle: candidate.primaryTitle,
+      publishedAt: candidate.publishedAt,
+      notices: candidate.notices.map((item) => ({
+        noticeId: item.notice_id,
+        url: item.url || `https://maplestory.nexon.com/news/update/${item.notice_id}`,
+        title: item.title,
+      })),
+    };
+    try {
+      return await loadLiveCrawlNoticeDetails(
+        crawlCandidate,
+        fetchImpl,
+        proxyOptions,
+      );
+    } catch (crawlErr) {
+      if (isNexonMaintenanceError(apiError)) {
+        throw new GameMaintenanceError(apiError, crawlErr);
+      }
+      throw crawlErr;
+    }
+  }
 }
 
 export interface TestworldNoticeLink {
@@ -617,19 +1293,19 @@ function parseTestworldMainHtml(
 /** 테스트월드 메인에 나열된 같은 클라이언트 버전의 공지 링크를 찾습니다. */
 export async function listLatestTestworldNotices(
   fetchImpl: typeof fetch = fetch,
+  proxyOptions?: CrawlProxyOptions,
 ): Promise<TestworldNoticeLink[]> {
   const listUrl = "https://maplestory.nexon.com/testworld/main";
-  const res = await fetchImpl(listUrl, {
-    headers: CRAWL_HEADERS,
-    signal: AbortSignal.timeout(DEFAULT_FETCH_TIMEOUT_MS),
+  const res = await crawlFetchWithProxyFallback({
+    url: listUrl,
+    label: "테스트월드 목록 페이지 요청 실패",
+    fetchImpl,
+    proxyOptions,
   });
-  if (!res.ok) {
-    throw formatCrawlHttpError("테스트월드 목록 페이지 요청 실패", res, listUrl);
-  }
   return parseTestworldMainHtml(await res.text(), listUrl).notices;
 }
 
-export interface FetchLatestTestworldOptions {
+export interface FetchLatestTestworldOptions extends CrawlProxyOptions {
   /** 기존 메타에 저장된 동일 버전 공지 목록을 불러와 메인 위젯에서 밀려난 공지를 보존합니다. */
   loadPreservedNotices?: (
     version: string,
@@ -642,17 +1318,12 @@ export async function fetchLatestTestworldNotice(
   options: FetchLatestTestworldOptions = {},
 ): Promise<FetchedPatchNotice> {
   const listUrl = "https://maplestory.nexon.com/testworld/main";
-  const listRes = await fetchImpl(listUrl, {
-    headers: CRAWL_HEADERS,
-    signal: AbortSignal.timeout(DEFAULT_FETCH_TIMEOUT_MS),
+  const listRes = await crawlFetchWithProxyFallback({
+    url: listUrl,
+    label: "테스트월드 목록 페이지 요청 실패",
+    fetchImpl,
+    proxyOptions: options,
   });
-  if (!listRes.ok) {
-    throw formatCrawlHttpError(
-      "테스트월드 목록 페이지 요청 실패",
-      listRes,
-      listUrl,
-    );
-  }
   const { notices, operationPeriod } = parseTestworldMainHtml(
     await listRes.text(),
     listUrl,
@@ -678,13 +1349,12 @@ export async function fetchLatestTestworldNotice(
   }
   const fetched = await Promise.all(
     notices.map(async ({ url, title }) => {
-      const res = await fetchImpl(url, {
-        headers: CRAWL_HEADERS,
-        signal: AbortSignal.timeout(DEFAULT_FETCH_TIMEOUT_MS),
+      const res = await crawlFetchWithProxyFallback({
+        url,
+        label: "테스트월드 공지 요청 실패",
+        fetchImpl,
+        proxyOptions: options,
       });
-      if (!res.ok) {
-        throw formatCrawlHttpError("테스트월드 공지 요청 실패", res, url);
-      }
       return parsePatchHtml(await res.text(), url, {
         titleOverride: title,
         source: "html-crawl",
@@ -739,7 +1409,7 @@ export async function fetchLatestTestworldNotice(
   };
 }
 
-export interface FetchLiveNoticeOptions {
+export interface FetchLiveNoticeOptions extends CrawlProxyOptions {
   url?: string;
   noticeId?: number;
   latest?: boolean;
@@ -752,12 +1422,32 @@ export async function fetchLivePatchNoticeWithFallback(
   options: FetchLiveNoticeOptions,
 ): Promise<FetchedPatchNotice> {
   const fetchImpl = options.fetchImpl ?? fetch;
+  const proxyOptions: CrawlProxyOptions = {
+    proxyUrl: options.proxyUrl,
+    proxyFetchImpl: options.proxyFetchImpl,
+  };
   const resolvedNoticeId =
     options.noticeId ??
     (options.url ? (extractNoticeIdFromUrl(options.url) ?? undefined) : undefined);
 
+  if (options.latest && !options.url && resolvedNoticeId === undefined) {
+    const candidate = await inspectLatestLiveNoticeWithFallback({
+      preferCrawl: options.preferCrawl,
+      apiKey: options.apiKey,
+      fetchImpl,
+      proxyUrl: options.proxyUrl,
+      proxyFetchImpl: options.proxyFetchImpl,
+    });
+    return fetchLiveNoticeDetails(candidate, {
+      apiKey: options.apiKey,
+      fetchImpl,
+      proxyUrl: options.proxyUrl,
+      proxyFetchImpl: options.proxyFetchImpl,
+    });
+  }
+
   let apiError: unknown = null;
-  if (!options.preferCrawl && (options.latest || resolvedNoticeId !== undefined)) {
+  if (!options.preferCrawl && resolvedNoticeId !== undefined) {
     try {
       return await fetchPatchNoticeFromApi({
         noticeId: resolvedNoticeId,
@@ -780,15 +1470,11 @@ export async function fetchLivePatchNoticeWithFallback(
       : undefined);
 
   try {
-    if (!targetUrl && options.latest) {
-      return await fetchLatestLiveNoticeViaCrawl(fetchImpl);
-    }
-
     if (!targetUrl) {
       throw new Error("수집할 공지 URL 또는 notice_id를 확인할 수 없습니다.");
     }
 
-    return await fetchPatchNotice(targetUrl, fetchImpl);
+    return await fetchPatchNotice(targetUrl, fetchImpl, proxyOptions);
   } catch (crawlErr) {
     if (isNexonMaintenanceError(apiError)) {
       throw new GameMaintenanceError(apiError, crawlErr);

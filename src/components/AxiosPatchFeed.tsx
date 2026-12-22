@@ -1,4 +1,4 @@
-import { LayoutGrid, PanelLeft } from "lucide-react";
+import { LayoutGrid, PanelLeft, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LG_MEDIA_QUERY, useMediaQuery } from "@/hooks/useMediaQuery";
 import { rankPatchItems } from "@/algorithms/ranking";
@@ -20,6 +20,7 @@ import {
 } from "@/lib/viewStateRestore";
 import type { PatchIndexEntry, PatchSummary } from "@/lib/schema";
 import { closeHeaderMenus } from "@/scripts/headerMenus";
+import { AccessibleScrollPane } from "./AccessibleScrollPane";
 import { AxiosStoryItem } from "./AxiosStoryItem";
 import {
   CategoryFilterStrip,
@@ -39,6 +40,49 @@ interface AxiosPatchFeedProps {
   patch: PatchSummary;
   lifecycle?: PatchLifecycleInfo;
   activeTestPatch?: PatchIndexEntry | null;
+}
+
+export interface SearchShortcutEventLike {
+  key: string;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+  isComposing?: boolean;
+  target:
+    | EventTarget
+    | { tagName?: string; isContentEditable?: boolean }
+    | null;
+}
+
+export function isSearchShortcutEvent(
+  e: SearchShortcutEventLike,
+  isMobileModalOpen: boolean,
+): boolean {
+  if (
+    isMobileModalOpen ||
+    e.isComposing ||
+    !(e.ctrlKey || e.metaKey) ||
+    e.altKey ||
+    e.shiftKey ||
+    e.key.toLowerCase() !== "k"
+  ) {
+    return false;
+  }
+  const target = e.target as {
+    tagName?: string;
+    isContentEditable?: boolean;
+  } | null;
+  if (
+    target &&
+    (target.tagName === "INPUT" ||
+      target.tagName === "TEXTAREA" ||
+      target.tagName === "SELECT" ||
+      target.isContentEditable)
+  ) {
+    return false;
+  }
+  return true;
 }
 
 export function AxiosPatchFeed({
@@ -208,19 +252,32 @@ export function AxiosPatchFeed({
   );
 
   const handleCloseModal = useCallback(() => {
+    const closingOverview = overviewOpen;
     const closingItemId = expandedItemId;
     setOverviewOpen(false);
     setExpandedItemId(null);
     setHoveredItemId(null);
-    // Desktop pane: return focus to the originating grid card once it remounts.
-    if (closingItemId && isDesktop) {
+    // Desktop pane: return focus to the originating grid trigger once it remounts.
+    if (isDesktop && (closingOverview || closingItemId)) {
       window.requestAnimationFrame(() => {
-        document
-          .getElementById(`item-${closingItemId}`)
-          ?.focus({ preventScroll: true });
+        const container = closingOverview
+          ? document.getElementById("patch-overview-open-btn")
+          : closingItemId
+            ? (document.getElementById(`item-${closingItemId}`) ??
+              document.getElementById(`item-slim-${closingItemId}`))
+            : null;
+        const target =
+          container instanceof HTMLButtonElement
+            ? container
+            : (container?.querySelector<HTMLButtonElement>(
+                "button.card-open-trigger",
+              ) ??
+              null);
+        const focusTarget = target ?? document.getElementById("main-content");
+        focusTarget?.focus({ preventScroll: true });
       });
     }
-  }, [expandedItemId, isDesktop]);
+  }, [overviewOpen, expandedItemId, isDesktop]);
 
   // Reconcile the desktop split-pane selection against a new candidate set
   // (shared by category and search changes): keep the current item when it
@@ -529,28 +586,11 @@ export function AxiosPatchFeed({
     handleCloseModal,
   ]);
 
-  // "/" focuses the search box (unless already typing, composing IME, or
-  // the mobile deck modal owns the screen with an inert background).
+  // Ctrl+K / Cmd+K focuses the search box (unless already typing, composing IME,
+  // or the mobile deck modal owns the screen with an inert background).
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (
-        e.key !== "/" ||
-        e.ctrlKey ||
-        e.metaKey ||
-        e.altKey ||
-        e.isComposing ||
-        isMobileModalOpen
-      ) {
-        return;
-      }
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.isContentEditable)
-      ) {
+      if (!isSearchShortcutEvent(e, isMobileModalOpen)) {
         return;
       }
       e.preventDefault();
@@ -843,26 +883,33 @@ export function AxiosPatchFeed({
           <div className="rail-vertical-divider" aria-hidden="true" />
 
           <div className="relative flex min-h-0 min-w-0 flex-1 pl-3 sm:pl-4">
-            <section
-              className="flex min-h-0 min-w-0 flex-1 overflow-hidden"
-              aria-labelledby={currentSlide.labelledBy}
-            >
-              <div
+            <section className="accessible-scroll-pane-host flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl">
+              <AccessibleScrollPane
                 id="detail-body-scroll"
                 ref={detailScrollRef}
-                tabIndex={-1}
+                labelledBy={currentSlide.labelledBy}
+                hasOverflow={detailMetrics.visible}
                 onScroll={syncDetailMetrics}
                 data-fade-top={detailMetrics.fadeTop ? "true" : "false"}
                 data-fade-bottom={detailMetrics.fadeBottom ? "true" : "false"}
-                className="rail-scroll-mask modal-scroll-hidden min-h-0 flex-1 overflow-y-auto overscroll-contain outline-none [scroll-behavior:auto]"
+                className="rail-scroll-mask modal-scroll-hidden min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-xl [scroll-behavior:auto]"
               >
                 <div className="min-w-0 pb-12">
-                  <div className="px-5 sm:px-8 pt-5 sm:pt-7 pb-0">
-                    {currentSlide.header}
+                  <div className="px-5 sm:px-8 pt-5 sm:pt-7 pb-0 flex items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">{currentSlide.header}</div>
+                    <button
+                      type="button"
+                      onClick={handleCloseModal}
+                      className="h-10 w-10 -mr-2 -mt-1.5 inline-flex items-center justify-center rounded-lg ui-ink-muted hover:ui-ink hover:bg-[var(--pill-bg)] transition-colors cursor-pointer shrink-0"
+                      aria-label="닫기"
+                      title="닫기 (Esc)"
+                    >
+                      <X className="h-5 w-5" aria-hidden="true" />
+                    </button>
                   </div>
                   {currentSlide.body}
                 </div>
-              </div>
+              </AccessibleScrollPane>
             </section>
             <div className="pointer-events-auto absolute -right-3 top-0 bottom-0 flex w-3">
               <RailScrollSlider

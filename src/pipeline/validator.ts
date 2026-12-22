@@ -5,9 +5,10 @@ import {
   sortPatchItemsByBaseScore,
 } from "../algorithms/patchScoring";
 import {
-  findMatchingDiffForItem,
+  createDiffMatcher,
   inferRevisionKind,
   resolveDiffMeta,
+  type PreparedDiffMatcher,
 } from "@/algorithms/revisions";
 import {
   extractCanonicalJobsFromText,
@@ -33,12 +34,18 @@ const CATEGORY_PRIORITY_INDEX = new Map<Category, number>(
   CATEGORY_PRIORITY_ORDER.map((cat, idx) => [cat, idx]),
 );
 
+const CATEGORY_ALIAS_MAP = new Map<string, Category>(
+  Object.entries(CATEGORY_ALIASES),
+);
+
 function resolveCategoryAlias(raw: unknown): Category | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
   const lower = trimmed.toLowerCase();
-  return CATEGORY_ALIASES[trimmed] ?? CATEGORY_ALIASES[lower] ?? null;
+  return (
+    CATEGORY_ALIAS_MAP.get(trimmed) ?? CATEGORY_ALIAS_MAP.get(lower) ?? null
+  );
 }
 
 function normalizeWarnings(warnings: string[]): string[] {
@@ -84,19 +91,19 @@ function normalizeDiffCategories(categories: string[]): string[] {
   return result.length > 0 ? result : categories;
 }
 
-const IMPACT_ALIASES: Record<string, "buff" | "nerf" | "neutral" | "mixed"> = {
-  buff: "buff",
-  상향: "buff",
-  개선: "buff",
-  nerf: "nerf",
-  하향: "nerf",
-  축소: "nerf",
-  mixed: "mixed",
-  복합: "mixed",
-  neutral: "neutral",
-  변동없음: "neutral",
-  중립: "neutral",
-};
+const IMPACT_ALIASES = new Map<string, "buff" | "nerf" | "neutral" | "mixed">([
+  ["buff", "buff"],
+  ["상향", "buff"],
+  ["개선", "buff"],
+  ["nerf", "nerf"],
+  ["하향", "nerf"],
+  ["축소", "nerf"],
+  ["mixed", "mixed"],
+  ["복합", "mixed"],
+  ["neutral", "neutral"],
+  ["변동없음", "neutral"],
+  ["중립", "neutral"],
+]);
 
 const VALID_PERSONA_GROUPS = new Set([
   "all",
@@ -111,25 +118,25 @@ const VALID_PERSONA_GROUPS = new Set([
 
 const VALID_DIFF_SEVERITIES = new Set(["critical", "major", "minor"]);
 
-const REVISION_KIND_ALIASES: Record<string, RevisionKind> = {
-  added: "added",
-  add: "added",
-  추가: "added",
-  신규: "added",
-  modified: "modified",
-  modify: "modified",
-  changed: "modified",
-  수정: "modified",
-  변경: "modified",
-};
+const REVISION_KIND_ALIASES = new Map<string, RevisionKind>([
+  ["added", "added"],
+  ["add", "added"],
+  ["추가", "added"],
+  ["신규", "added"],
+  ["modified", "modified"],
+  ["modify", "modified"],
+  ["changed", "modified"],
+  ["수정", "modified"],
+  ["변경", "modified"],
+]);
 
 function resolveRevisionKindAlias(raw: unknown): RevisionKind | undefined {
   if (typeof raw !== "string") return undefined;
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
   return (
-    REVISION_KIND_ALIASES[trimmed] ??
-    REVISION_KIND_ALIASES[trimmed.toLowerCase()]
+    REVISION_KIND_ALIASES.get(trimmed) ??
+    REVISION_KIND_ALIASES.get(trimmed.toLowerCase())
   );
 }
 
@@ -515,9 +522,10 @@ function preNormalizeRawPatch(raw: unknown, notes: string[]): unknown {
             delete nextPi.job;
           }
           if (typeof nextPi.impact === "string") {
+            const trimmedImpact = nextPi.impact.trim();
             const mappedImpact =
-              IMPACT_ALIASES[nextPi.impact.trim()] ??
-              IMPACT_ALIASES[nextPi.impact.trim().toLowerCase()];
+              IMPACT_ALIASES.get(trimmedImpact) ??
+              IMPACT_ALIASES.get(trimmedImpact.toLowerCase());
             if (mappedImpact) {
               nextPi.impact = mappedImpact;
             }
@@ -986,6 +994,7 @@ export function validateAndNormalizePatch(raw: unknown): ValidationResult {
   });
 
   // LLM이 root.diff_from_prev만 채우고 해당 카드의 item.diff_from_prev를 누락한 경우 자동 연결
+  let diffMatcher: PreparedDiffMatcher | null = null;
   const linkedItems = normalizedItems.map((item) => {
     if (item.diff_from_prev) {
       return item.changeType
@@ -995,9 +1004,18 @@ export function validateAndNormalizePatch(raw: unknown): ValidationResult {
             changeType: inferRevisionKind(item.diff_from_prev),
           };
     }
-    const matched = findMatchingDiffForItem(item, normalizedDiffs);
-    if (!matched) return item;
-    const meta = resolveDiffMeta(matched, fallbackYear, referenceDate);
+    if (normalizedDiffs.length === 0) return item;
+    diffMatcher ??= createDiffMatcher(normalizedDiffs, {
+      fallbackYear,
+      referenceDateIso: referenceDate,
+      resolveMeta: true,
+    });
+    const matchedEntry = diffMatcher.findMatchEntry(item);
+    if (!matchedEntry) return item;
+    const matched = matchedEntry.diff;
+    const meta =
+      matchedEntry.meta ??
+      resolveDiffMeta(matched, fallbackYear, referenceDate);
     notes.push(
       `[사후 수정 항목 연결] ${item.id}: "${matched.summary}" (${meta.kind})`,
     );

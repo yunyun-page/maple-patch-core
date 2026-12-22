@@ -37,6 +37,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   ingest:
@@ -84,8 +85,11 @@ jobs:
           # OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || '' }}
           # OPENROUTER_FREE_ONLY: "true"
           NEXON_OPEN_API_KEY: ${{ secrets.NEXON_OPEN_API_KEY }}
+          INGEST_CRAWL_PROXY_URL: ${{ secrets.INGEST_CRAWL_PROXY_URL }}
           INGEST_CF_STATE_FILE: ${{ runner.temp }}/cf-block-state.json
           INGEST_CF_MAX_CONSECUTIVE_BLOCKS: "3"
+          INGEST_CF_MAX_DEFERRAL_HOURS: ${{ vars.INGEST_CF_MAX_DEFERRAL_HOURS || '2' }}
+          INGEST_MAINTENANCE_MAX_DEFERRAL_HOURS: ${{ vars.INGEST_MAINTENANCE_MAX_DEFERRAL_HOURS || '6' }}
           INPUT_SERVER: ${{ inputs.server }}
           INPUT_URL: ${{ inputs.url }}
           INPUT_VERSION: ${{ inputs.version }}
@@ -232,6 +236,24 @@ jobs:
             echo "- **Git / 배포**: \`chore(data): sync patch $LABEL\` 커밋·푸시 완료 → \`deploy.yml\` 자동 실행" >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Manage ingest alert issue
+        if: always() && (steps.ingest.outputs.alert_needed == 'true' || steps.ingest.outputs.ingest_status == 'ok')
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INGEST_ALERT_WEBHOOK_URL: ${{ secrets.INGEST_ALERT_WEBHOOK_URL }}
+          INPUT_SERVER: ${{ inputs.server }}
+          INGEST_STATUS: ${{ steps.ingest.outputs.ingest_status }}
+          ALERT_NEEDED: ${{ steps.ingest.outputs.alert_needed }}
+          ALERT_ERROR_TYPE: ${{ steps.ingest.outputs.alert_error_type }}
+          ALERT_SERVER: ${{ steps.ingest.outputs.alert_server }}
+          ALERT_REASON: ${{ steps.ingest.outputs.alert_reason }}
+          ALERT_CONSECUTIVE_COUNT: ${{ steps.ingest.outputs.alert_consecutive_count }}
+          ALERT_FIRST_AT: ${{ steps.ingest.outputs.alert_first_at }}
+          ALERT_ELAPSED_MINUTES: ${{ steps.ingest.outputs.alert_elapsed_minutes }}
+          ALERT_MESSAGE: ${{ steps.ingest.outputs.alert_message }}
+        run: npm run ingest:alert
+
   deploy:
     needs: ingest
     if: needs.ingest.outputs.changed == 'true'
@@ -267,4 +289,15 @@ jobs:
         run: npm ci
 
       - name: Verify live deployment
-        run: npm run verify:live -- --sha "${{ needs.ingest.outputs.sha }}" --server "${{ inputs.server }}" --patch-id "${{ needs.ingest.outputs.patch_ids }}"
+        env:
+          DEPLOY_OUTDATED: ${{ needs.deploy.outputs.outdated }}
+          DEPLOY_SHA: ${{ needs.ingest.outputs.sha }}
+          DEPLOY_SERVER: ${{ inputs.server }}
+          DEPLOY_PATCH_IDS: ${{ needs.ingest.outputs.patch_ids }}
+        run: |
+          ARGS=(--sha "$DEPLOY_SHA" --server "$DEPLOY_SERVER" --patch-id "$DEPLOY_PATCH_IDS")
+          if [ "$DEPLOY_OUTDATED" = "true" ]; then
+            echo "[verify] 선행 deploy가 낡은 ref로 건너뛰어졌습니다(outdated=true). 후속 배포 반영을 기다리기 위해 검증 대기 예산을 180초로 연장합니다."
+            ARGS+=(--max-attempts 13 --interval-seconds 15)
+          fi
+          npm run verify:live -- "${ARGS[@]}"

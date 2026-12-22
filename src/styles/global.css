@@ -348,6 +348,17 @@
   color: var(--accent);
 }
 
+.obs-trigger-count {
+  color: var(--ink-muted);
+  transition: color 0.18s;
+}
+
+.obs-trigger-btn:focus-visible .obs-trigger-count,
+.obs-trigger-btn[aria-expanded="true"] .obs-trigger-count,
+.obs-trigger-btn[data-active="true"] .obs-trigger-count {
+  color: var(--ink-secondary);
+}
+
 .obs-trigger-indicator {
   opacity: 0;
   background: linear-gradient(90deg, var(--accent-vivid), var(--accent));
@@ -377,6 +388,10 @@
 
   .obs-trigger-btn[data-active="true"]:hover {
     color: var(--accent);
+  }
+
+  .obs-trigger-btn:hover .obs-trigger-count {
+    color: var(--ink-secondary);
   }
 
   .obs-trigger-btn:hover .obs-trigger-indicator {
@@ -574,24 +589,24 @@
   box-shadow: 0 0 0 1px var(--accent-vivid), 0 8px 24px -10px var(--accent-glow);
 }
 
-/* Stretched full-card button overlay for PatchOverviewCard: keeps the <a>
-   inside the card independent instead of nesting interactive controls. */
-.overview-card-open {
+/* Stretched full-card button overlay for semantic <article> cards:
+   keeps nested interactive controls independent instead of nesting roles. */
+.card-open-trigger {
   cursor: pointer;
 }
 
-.overview-card-open::after {
+.card-open-trigger::after {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: 1rem;
 }
 
-.overview-card-open:focus-visible {
+.card-open-trigger:focus-visible {
   outline: none;
 }
 
-.overview-card-open:focus-visible::after {
+.card-open-trigger:focus-visible::after {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -623,6 +638,24 @@ html::-webkit-scrollbar,
 body::-webkit-scrollbar,
 .modal-scroll-hidden::-webkit-scrollbar {
   display: none;
+}
+
+/* Shared accessible scroll pane: inset :focus-visible ring prevents clipping
+   inside overflow-hidden parents while avoiding ring flash on pointer clicks. */
+.accessible-scroll-pane:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.accessible-scroll-pane:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* Preserve crisp top/bottom edges of the inset focus indicator when the inner
+   pane uses a vertical gradient mask-image (.rail-scroll-mask). */
+.accessible-scroll-pane-host:has(> .accessible-scroll-pane.rail-scroll-mask:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 /* Unified modal perimeter ring: hollow 2px stroke ONLY (zero interior bleed) */

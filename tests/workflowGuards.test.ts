@@ -78,12 +78,44 @@ describe("workflow SHA guards", () => {
 
   it("all workflows pin Node 24 compatible checkout/setup-node actions (@v7) with no deprecated @v4", () => {
     const rescore = readWorkflow("rescore-latest.yml");
-    for (const wf of [deploy, syncReusable, rescore]) {
+    const securityAudit = readWorkflow("security-audit.yml");
+    for (const wf of [deploy, syncReusable, rescore, securityAudit]) {
       expect(wf).not.toContain("actions/checkout@v4");
       expect(wf).not.toContain("actions/setup-node@v4");
       expect(wf).toContain("actions/checkout@v7");
       expect(wf).toContain("actions/setup-node@v7");
     }
+  });
+
+  it("decouples npm audit from deploy.yml into a dedicated security-audit.yml workflow", () => {
+    const securityAudit = readWorkflow("security-audit.yml");
+    expect(deploy).not.toContain("npm audit");
+
+    expect(securityAudit).toContain("contents: read");
+    expect(securityAudit).toContain("pull_request:");
+    expect(securityAudit).toContain("package.json");
+    expect(securityAudit).toContain("package-lock.json");
+    expect(securityAudit).toContain("workflow_dispatch:");
+    expect(securityAudit).toContain("node-version: 24");
+    expect(securityAudit).toContain("cache: npm");
+    expect(securityAudit).toContain("run: npm ci");
+    expect(securityAudit).toContain("run: npm audit --omit=dev --audit-level=high");
+    expect(securityAudit).toContain("run: npm audit --audit-level=high");
+    const prodAuditMatch = securityAudit.match(
+      /- name: Audit production dependencies[^\n]*\r?\n([\s\S]*?)run: npm audit --omit=dev --audit-level=high/,
+    );
+    expect(prodAuditMatch).not.toBeNull();
+    expect(prodAuditMatch![1]).not.toContain("continue-on-error: true");
+    const allAuditMatch = securityAudit.match(
+      /- name: Audit all dependencies[^\n]*\r?\n([\s\S]*?)run: npm audit --audit-level=high/,
+    );
+    expect(allAuditMatch).not.toBeNull();
+    expect(allAuditMatch![1]).toContain("continue-on-error: true");
+
+    const cronMatch = securityAudit.match(/cron:\s*["']([^"']+)["']/);
+    expect(cronMatch).not.toBeNull();
+    const minuteField = cronMatch![1].trim().split(/\s+/)[0];
+    expect(minuteField).not.toBe("0");
   });
 
   it("sync workflows avoid congested minute-0 cron schedules", () => {
@@ -98,5 +130,62 @@ describe("workflow SHA guards", () => {
     expect(syncReusable).toContain("INGEST_CF_STATE_FILE:");
     expect(syncReusable).toContain('INGEST_CF_MAX_CONSECUTIVE_BLOCKS: "3"');
     expect(syncReusable).toContain("steps.ingest.outputs.cf_state_dirty == 'true'");
+  });
+
+  it("sync workflows grant issues: write and configure proxy fallback, wall-clock deferral caps, and non-blocking issue alerts", () => {
+    for (const wf of [syncReusable, syncLive, syncTest]) {
+      expect(wf).toContain("issues: write");
+    }
+    expect(syncReusable).toContain(
+      "INGEST_CRAWL_PROXY_URL: ${{ secrets.INGEST_CRAWL_PROXY_URL }}",
+    );
+    expect(syncReusable).toContain("INGEST_CF_MAX_DEFERRAL_HOURS:");
+    expect(syncReusable).toContain("INGEST_MAINTENANCE_MAX_DEFERRAL_HOURS:");
+    expect(syncReusable).toContain("name: Manage ingest alert issue");
+    expect(syncReusable).toContain("continue-on-error: true");
+    expect(syncReusable).toContain("steps.ingest.outputs.alert_needed == 'true'");
+    expect(syncReusable).toContain("steps.ingest.outputs.ingest_status == 'ok'");
+    expect(syncReusable).toContain("npm run ingest:alert");
+    // Alert step must run after commit step so it never blocks or fails commits
+    expect(syncReusable.indexOf("name: Manage ingest alert issue")).toBeGreaterThan(
+      syncReusable.indexOf("name: Commit and push updated patch JSON"),
+    );
+  });
+
+  it("deploy exposes outdated skip status via workflow_call and deploy job outputs", () => {
+    const workflowCallMatch = deploy.match(
+      /workflow_call:\r?\n([\s\S]*?)concurrency:/,
+    );
+    expect(workflowCallMatch?.[1]).toContain("outputs:");
+    expect(workflowCallMatch?.[1]).toContain("outdated:");
+    expect(workflowCallMatch?.[1]).toContain(
+      "value: ${{ jobs.deploy.outputs.outdated }}",
+    );
+
+    const jobOutputsMatch = deploy.match(/outputs:\r?\n([\s\S]*?)if:/);
+    expect(jobOutputsMatch?.[1]).toContain(
+      "outdated: ${{ steps.check-stale-ref.outputs.outdated || 'false' }}",
+    );
+  });
+
+  it("sync and rescore callers extend verify wait budget (>=180s, safely under 5m timeout) when deploy is outdated", () => {
+    const rescore = readWorkflow("rescore-latest.yml");
+    for (const wf of [syncReusable, rescore]) {
+      expect(wf).toContain("timeout-minutes: 5");
+      expect(wf).toContain("needs.deploy.outputs.outdated");
+      expect(wf).toContain('if [ "$DEPLOY_OUTDATED" = "true" ]; then');
+      expect(wf).toContain("outdated=true");
+
+      const flagMatch = wf.match(
+        /--max-attempts\s+(\d+)\s+--interval-seconds\s+(\d+)/,
+      );
+      expect(flagMatch).not.toBeNull();
+      const maxAttempts = Number(flagMatch?.[1]);
+      const intervalSeconds = Number(flagMatch?.[2]);
+      const maxWaitSeconds = (maxAttempts - 1) * intervalSeconds;
+      expect(maxWaitSeconds).toBeGreaterThanOrEqual(180);
+      // Leave ample margin for 14-20s runner setup and HTTP requests under timeout-minutes: 5 (300s).
+      expect(maxWaitSeconds).toBeLessThanOrEqual(240);
+    }
   });
 });

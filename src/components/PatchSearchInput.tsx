@@ -1,5 +1,5 @@
 import { Search, X } from "lucide-react";
-import type { KeyboardEvent, RefObject } from "react";
+import { useEffect, useState, type KeyboardEvent, type RefObject } from "react";
 
 interface PatchSearchInputProps {
   value: string;
@@ -9,6 +9,24 @@ interface PatchSearchInputProps {
   inputRef?: RefObject<HTMLInputElement | null>;
 }
 
+export interface NavigatorPlatformLike {
+  userAgentData?: { platform?: string };
+  platform?: string;
+  userAgent?: string;
+}
+
+export function isApplePlatform(
+  navigatorLike?: NavigatorPlatformLike | null,
+): boolean {
+  if (!navigatorLike) return false;
+  const platform =
+    navigatorLike.userAgentData?.platform ||
+    navigatorLike.platform ||
+    navigatorLike.userAgent ||
+    "";
+  return /mac|iphone|ipad|ipod/i.test(platform);
+}
+
 export function PatchSearchInput({
   value,
   onChange,
@@ -16,6 +34,13 @@ export function PatchSearchInput({
   inputRef,
 }: PatchSearchInputProps) {
   const hasQuery = value.trim() !== "";
+  const [shortcutLabel, setShortcutLabel] = useState("Ctrl+K");
+
+  useEffect(() => {
+    if (isApplePlatform(window.navigator as NavigatorPlatformLike)) {
+      setShortcutLabel("⌘K");
+    }
+  }, []);
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== "Escape") return;
@@ -45,7 +70,10 @@ export function PatchSearchInput({
           onKeyDown={handleKeyDown}
           placeholder="제목·직업·스킬·보상 검색"
           aria-label="패치 항목 검색"
-          className="h-9 w-full rounded-lg border border-[var(--border-strong)]/70 bg-[var(--bg-surface)] pl-9 pr-9 text-sm ui-ink outline-none placeholder:text-[var(--ink-muted)] transition-colors focus:border-[var(--accent-vivid)] focus:shadow-[0_0_0_2px_var(--accent-glow)] [&::-webkit-search-cancel-button]:hidden"
+          aria-keyshortcuts="Control+K Meta+K"
+          className={`h-9 w-full rounded-lg border border-[var(--border-strong)]/70 bg-[var(--bg-surface)] pl-9 ${
+            hasQuery ? "pr-9" : "pr-9 sm:pr-16"
+          } text-sm ui-ink outline-none placeholder:text-[var(--ink-muted)] transition-colors focus:border-[var(--accent-vivid)] focus:shadow-[0_0_0_2px_var(--accent-glow)] [&::-webkit-search-cancel-button]:hidden`}
         />
         {hasQuery ? (
           <button
@@ -62,9 +90,9 @@ export function PatchSearchInput({
         ) : (
           <kbd
             aria-hidden="true"
-            className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 rounded border border-[var(--line)] bg-[var(--pill-bg)] px-1.5 py-0.5 text-[11px] font-semibold leading-none ui-ink-sub sm:block"
+            className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 whitespace-nowrap rounded border border-[var(--line)] bg-[var(--pill-bg)] px-1.5 py-0.5 text-[11px] font-semibold leading-none ui-ink-sub sm:block"
           >
-            /
+            {shortcutLabel}
           </kbd>
         )}
       </div>

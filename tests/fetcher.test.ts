@@ -4,15 +4,22 @@ import { describe, expect, it, vi } from "vitest";
 import {
   CloudflareBlockError,
   GameMaintenanceError,
+  createCrawlProxyFetch,
   extractRevisionNotes,
   extractTestworldOperationPeriod,
+  fetchLatestLiveNoticeViaCrawl,
   fetchLatestTestworldNotice,
+  fetchLiveNoticeDetails,
   fetchLivePatchNoticeWithFallback,
+  fetchPatchNotice,
+  inspectLatestLiveNoticeWithFallback,
+  isAllowedCrawlProxyTarget,
   isCloudflareBlockError,
   isGameMaintenanceError,
   isTestworldPatchNoticeTitle,
   listLatestTestworldNotices,
   parsePatchHtml,
+  redactProxySecrets,
 } from "@/pipeline/fetcher";
 
 const SAMPLE_HTML = `
@@ -136,6 +143,190 @@ describe("parsePatchHtml", () => {
       { publishedAt: "2026-11-19", source: "nexon-api" },
     );
     expect(parsed.latestRevisionDate).toBe("2026-12-03");
+  });
+
+  it("matches baseline Cheerio DOM-mutation output byte-for-byte on tables, br tags, nested blocks, and large notices", async () => {
+    const cheerio = await import("cheerio");
+
+    // Reference implementation matching the original in-place Cheerio DOM mutation pipeline
+    function baselineExtractBodyText(html: string): string {
+      const $ = cheerio.load(html);
+      $("script, style, noscript, iframe").remove();
+      $(".qs_info_wrap").remove();
+
+      const rootSelectors = [
+        ".new_board_con",
+        ".se-contents",
+        ".board_view_con",
+        ".contents_wrap",
+        "article",
+        "main",
+      ];
+      let root: ReturnType<typeof $> = $("body");
+      for (const selector of rootSelectors) {
+        const found = $(selector).first();
+        if (found.length > 0) {
+          root = found;
+          break;
+        }
+      }
+
+      root.find("table").each((_, table) => {
+        const rows: string[][] = [];
+        $(table)
+          .find("tr")
+          .each((__, tr) => {
+            const cells: string[] = [];
+            $(tr)
+              .find("th, td")
+              .each((___, cell) => {
+                const text = $(cell).text().replace(/\s+/g, " ").trim();
+                cells.push(text.replace(/\|/g, "\\|"));
+              });
+            if (cells.length > 0) rows.push(cells);
+          });
+        let md = "";
+        if (rows.length > 0) {
+          const colCount = Math.max(...rows.map((r) => r.length));
+          const padded = rows.map((r) => [
+            ...r,
+            ...Array(Math.max(0, colCount - r.length)).fill(""),
+          ]);
+          const header = `| ${padded[0].join(" | ")} |`;
+          const sep = `| ${Array(colCount).fill("---").join(" | ")} |`;
+          const body = padded.slice(1).map((r) => `| ${r.join(" | ")} |`);
+          md = ["", header, sep, ...body, ""].join("\n");
+        }
+        $(table).replaceWith(`\n${md}\n`);
+      });
+
+      root.find("br").replaceWith("\n");
+      root.find("p, div, li, h1, h2, h3, h4, h5, h6").each((_, el) => {
+        $(el).append("\n");
+      });
+
+      return root
+        .text()
+        .replace(/\r\n/g, "\n")
+        .replace(/[ \t]+\n/g, "\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+    }
+
+    const complexHtml = `
+      <!doctype html>
+      <html>
+        <head><title>복합 구조 테스트</title><style>.hidden{display:none}</style></head>
+        <body>
+          <div class="contents_wrap">
+            <div class="qs_info_wrap">
+              <p>99,999</p>
+              <p class="last">2026.12.17</p>
+            </div>
+            <div class="new_board_con">
+              <script>window.__ignored = "should not appear";</script>
+              <noscript>noscript ignored</noscript>
+              <iframe>iframe ignored</iframe>
+              <!-- HTML 주석 무시 -->
+              <h1>대제목</h1>
+              <div>
+                <h2>중제목</h2>
+                <p>첫 줄<br>둘째 줄<br/>셋째 줄   </p>
+                <ul>
+                  <li>항목 1<span>(인라인)</span></li>
+                  <li><div>중첩 블록 항목 2</div></li>
+                </ul>
+              </div>
+              <table>
+                <thead><tr><th>구분</th><th>값 | 참고</th><th>비고</th></tr></thead>
+                <tbody>
+                  <tr><td>  다중   공백  </td><td>A | B</td></tr>
+                  <tr><td><span>줄바꿈<br>셀</span></td><td>100%</td><td>완료</td></tr>
+                </tbody>
+              </table>
+              <table><tr></tr></table>
+              <div><p>중첩 테이블 앞</p><table><tr><td>외부</td><td><table><tr><td>내부</td></tr></table></td></tr></table></div>
+              <h3>소제목 3</h3><h4>소제목 4</h4><h5>소제목 5</h5><h6>소제목 6</h6>
+            </div>
+          </div>
+        </body>
+      </html>
+    `;
+
+    const complexParsed = parsePatchHtml(
+      complexHtml,
+      "https://maplestory.nexon.com/news/update/999",
+    );
+    const complexExpected = baselineExtractBodyText(complexHtml);
+    expect(complexParsed.bodyText).toBe(complexExpected);
+    expect(complexParsed.bodyText).not.toContain("should not appear");
+    expect(complexParsed.bodyText).not.toContain("noscript ignored");
+    expect(complexParsed.bodyText).not.toContain("iframe ignored");
+    expect(complexParsed.bodyText).not.toContain("HTML 주석");
+    expect(complexParsed.bodyText).toContain("| 구분 | 값 \\| 참고 | 비고 |");
+    expect(complexParsed.bodyText).toContain("| 다중 공백 | A \\| B |  |");
+
+    // Large notice regression test built from data/raw/1.2.422-live.txt
+    const rawLines = readFileSync(
+      path.join(process.cwd(), "data/raw/1.2.422-live.txt"),
+      "utf-8",
+    ).split("\n");
+    const htmlParts = [
+      '<!doctype html><html><head><title>클라이언트 1.2.422 업데이트 안내</title></head><body><div class="new_board_con"><div class="se-contents">',
+    ];
+    for (let i = 0; i < rawLines.length; ) {
+      const line = rawLines[i];
+      if (
+        line.startsWith("| ") &&
+        i + 1 < rawLines.length &&
+        rawLines[i + 1].startsWith("| ---")
+      ) {
+        htmlParts.push("<table>");
+        const parseRow = (l: string) =>
+          l
+            .replace(/^\|\s*/, "")
+            .replace(/\s*\|$/, "")
+            .split(" | ")
+            .map((c) => c.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"));
+        htmlParts.push(
+          `<tr>${parseRow(line).map((c) => `<th>${c}</th>`).join("")}</tr>`,
+        );
+        i += 2;
+        while (i < rawLines.length && rawLines[i].startsWith("| ")) {
+          htmlParts.push(
+            `<tr>${parseRow(rawLines[i]).map((c) => `<td>${c}</td>`).join("")}</tr>`,
+          );
+          i++;
+        }
+        htmlParts.push("</table>");
+      } else if (line.startsWith("## ")) {
+        htmlParts.push(`<h2>${line.slice(3)}</h2>`);
+        i++;
+      } else if (line.trim() === "") {
+        htmlParts.push("<br>");
+        i++;
+      } else {
+        const escaped = line
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;");
+        htmlParts.push(`<div><p>${escaped}</p></div>`);
+        i++;
+      }
+    }
+    htmlParts.push("</div></div></body></html>");
+    const largeHtml = htmlParts.join("\n");
+
+    const largeParsed = parsePatchHtml(
+      largeHtml,
+      "https://maplestory.nexon.com/news/update/819",
+    );
+    const largeExpected = baselineExtractBodyText(largeHtml);
+    expect(largeParsed.bodyText).toBe(largeExpected);
+    expect(largeParsed.sha256).toBe(
+      parsePatchHtml(largeHtml, "https://maplestory.nexon.com/news/update/819")
+        .sha256,
+    );
   });
 });
 
@@ -439,6 +630,176 @@ describe("fetchLivePatchNoticeWithFallback", () => {
   });
 });
 
+describe("two-stage live fetcher (inspectLatestLiveNoticeWithFallback + fetchLiveNoticeDetails)", () => {
+  const splitApiNotices = [
+    {
+      title: "클라이언트 1.2.422 업데이트 안내 (이벤트)",
+      url: "https://maplestory.nexon.com/news/update/819",
+      notice_id: 819,
+      date: "2026-12-17T10:00+09:00",
+    },
+    {
+      title: "클라이언트 1.2.422 업데이트 안내 (컨텐츠, 개선사항 및 오류 수정)",
+      url: "https://maplestory.nexon.com/news/update/818",
+      notice_id: 818,
+      date: "2026-12-17T09:50+09:00",
+    },
+    {
+      title: "클라이언트 1.2.422 업데이트 안내 (메카닉 리마스터)",
+      url: "https://maplestory.nexon.com/news/update/817",
+      notice_id: 817,
+      date: "2026-12-17T09:40+09:00",
+    },
+    {
+      title: "클라이언트 1.2.421 업데이트 안내",
+      url: "https://maplestory.nexon.com/news/update/816",
+      notice_id: 816,
+      date: "2026-11-19T10:00+09:00",
+    },
+  ];
+
+  function createSplitApiFetch() {
+    const requestedUrls: string[] = [];
+    const mockFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.endsWith("/notice-update")) {
+        return new Response(JSON.stringify({ update_notice: splitApiNotices }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      const id = Number(new URL(url).searchParams.get("notice_id"));
+      const item = splitApiNotices.find((n) => n.notice_id === id);
+      return new Response(
+        JSON.stringify({
+          title: item?.title ?? `공지 ${id}`,
+          url: item?.url ?? `https://maplestory.nexon.com/news/update/${id}`,
+          contents: `<div class="se-contents"><p>본문 ${id}</p><img src="/img/${id}.png" /></div>`,
+          date: item?.date ?? "2026-12-17T10:00+09:00",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+    return { mockFetch, requestedUrls };
+  }
+
+  it("inspects list metadata with 1 request and 0 detail requests, then loads details without repeating list fetch", async () => {
+    const { mockFetch, requestedUrls } = createSplitApiFetch();
+
+    const candidate = await inspectLatestLiveNoticeWithFallback({
+      apiKey: "valid_key",
+      fetchImpl: mockFetch,
+    });
+
+    expect(candidate.source).toBe("nexon-api");
+    expect(candidate.version).toBe("1.2.422");
+    expect(candidate.primaryTitle).toBe("클라이언트 1.2.422 업데이트 안내 (이벤트)");
+    expect(candidate.publishedAt).toBe("2026-12-17");
+    expect(candidate.notices).toHaveLength(3);
+    expect(requestedUrls).toHaveLength(1);
+    expect(requestedUrls[0]).toMatch(/\/notice-update$/);
+
+    const twoStageResult = await fetchLiveNoticeDetails(candidate, {
+      apiKey: "valid_key",
+      fetchImpl: mockFetch,
+    });
+
+    // Total requests across both stages: 1 list + 3 details (never re-lists)
+    expect(requestedUrls.filter((u) => u.endsWith("/notice-update"))).toHaveLength(1);
+    expect(requestedUrls.filter((u) => u.includes("/notice-update/detail"))).toHaveLength(3);
+
+    // Output matches fetchLivePatchNoticeWithFallback identically (ignoring fetchedAt timestamp)
+    const { mockFetch: wrapperFetch } = createSplitApiFetch();
+    const wrapperResult = await fetchLivePatchNoticeWithFallback({
+      latest: true,
+      apiKey: "valid_key",
+      fetchImpl: wrapperFetch,
+    });
+
+    expect({ ...twoStageResult, fetchedAt: "" }).toEqual({
+      ...wrapperResult,
+      fetchedAt: "",
+    });
+  });
+
+  it("falls back to HTML crawl list in stage 1 without fetching detail pages and propagates maintenance/Cloudflare errors", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const listHtml = `
+      <ul>
+        <li><a href="/news/update/819">클라이언트 1.2.422 업데이트 안내 (이벤트)</a></li>
+        <li><a href="/news/update/818">클라이언트 1.2.422 업데이트 안내 (컨텐츠)</a></li>
+        <li><a href="/news/update/817">클라이언트 1.2.422 업데이트 안내 (메카닉 리마스터)</a></li>
+        <li><a href="/news/update/816">클라이언트 1.2.421 업데이트 안내</a></li>
+      </ul>
+    `;
+    const requestedUrls: string[] = [];
+    const fallbackFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.includes("open.api.nexon.com")) {
+        return new Response("Rate Limited", { status: 429 });
+      }
+      if (url.endsWith("/News/Update")) {
+        return new Response(listHtml, { status: 200 });
+      }
+      throw new Error(`Unexpected detail fetch during stage 1: ${url}`);
+    });
+
+    try {
+      const candidate = await inspectLatestLiveNoticeWithFallback({
+        apiKey: "rate_limited_key",
+        fetchImpl: fallbackFetch,
+      });
+
+      expect(candidate.source).toBe("html-crawl");
+      expect(candidate.version).toBe("1.2.422");
+      expect(candidate.publishedAt).toBeUndefined();
+      expect(candidate.notices).toHaveLength(3);
+      expect(requestedUrls.filter((u) => u.endsWith("/News/Update"))).toHaveLength(1);
+      expect(requestedUrls.filter((u) => /\/news\/update\/\d+$/i.test(u))).toHaveLength(0);
+
+      // Cloudflare 403 propagation in stage 1
+      const cfFetch = vi.fn<typeof fetch>(async () =>
+        new Response("Forbidden", {
+          status: 403,
+          headers: { server: "cloudflare", "cf-ray": "stage1-ray" },
+        }),
+      );
+      await expect(
+        inspectLatestLiveNoticeWithFallback({
+          preferCrawl: true,
+          fetchImpl: cfFetch,
+        }),
+      ).rejects.toBeInstanceOf(CloudflareBlockError);
+
+      // GameMaintenanceError propagation when API returns OPENAPI00010 and crawl fails
+      const maintFetch = vi.fn<typeof fetch>(async (input) => {
+        if (String(input).includes("open.api.nexon.com")) {
+          return new Response(
+            JSON.stringify({
+              error: { name: "OPENAPI00010", message: "Maintenance" },
+            }),
+            { status: 400, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response("Forbidden", {
+          status: 403,
+          headers: { server: "cloudflare", "cf-ray": "maint-ray" },
+        });
+      });
+      await expect(
+        inspectLatestLiveNoticeWithFallback({
+          apiKey: "valid_key",
+          fetchImpl: maintFetch,
+        }),
+      ).rejects.toBeInstanceOf(GameMaintenanceError);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+});
+
 describe("testworld automatic discovery", () => {
   const listHtml = `
     <table class="test_world_list01">
@@ -671,5 +1032,191 @@ describe("testworld automatic discovery", () => {
       expect(isCloudflareBlockError(err)).toBe(false);
       expect((err as Error).message).toContain("접근 차단 응답 (403)");
     }
+  });
+});
+
+describe("egress proxy fallback for HTML crawls", () => {
+  const cf403Response = () =>
+    new Response("Forbidden", {
+      status: 403,
+      headers: { server: "cloudflare", "cf-ray": "cf-edge-ORD" },
+    });
+
+  it("retries once via proxy on direct Cloudflare 403 and returns parsed notice on HTTP 200 across all HTML crawl entry points", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const noticeUrl = "https://maplestory.nexon.com/news/update/816";
+    const listHtml = `
+      <table class="test_world_list01">
+        <tr><td><a href="/testworld/news/all/211">클라이언트 1.2.209 릴리즈(이벤트)</a></td></tr>
+      </table>`;
+    const liveListHtml = `
+      <ul>
+        <li><a href="/news/update/816">클라이언트 1.2.421 업데이트 안내</a></li>
+      </ul>`;
+
+    try {
+      // 1) fetchPatchNotice
+      const direct1 = vi.fn<typeof fetch>(async () => cf403Response());
+      const proxy1 = vi.fn<typeof fetch>(async () => new Response(SAMPLE_HTML, { status: 200 }));
+      const notice = await fetchPatchNotice(noticeUrl, direct1, { proxyFetchImpl: proxy1 });
+      expect(direct1).toHaveBeenCalledTimes(1);
+      expect(proxy1).toHaveBeenCalledTimes(1);
+      expect(notice.title).toContain("1.2.421");
+      expect(notice.source).toBe("html-crawl");
+
+      // 2) listLatestTestworldNotices
+      const direct2 = vi.fn<typeof fetch>(async () => cf403Response());
+      const proxy2 = vi.fn<typeof fetch>(async () => new Response(listHtml, { status: 200 }));
+      const twLinks = await listLatestTestworldNotices(direct2, { proxyFetchImpl: proxy2 });
+      expect(direct2).toHaveBeenCalledTimes(1);
+      expect(proxy2).toHaveBeenCalledTimes(1);
+      expect(twLinks).toHaveLength(1);
+      expect(twLinks[0].version).toBe("1.2.209");
+
+      // 3) fetchLatestTestworldNotice (both list and detail blocked directly)
+      const direct3 = vi.fn<typeof fetch>(async () => cf403Response());
+      const proxy3 = vi.fn<typeof fetch>(async (input) => {
+        const url = String(input);
+        if (url.endsWith("/testworld/main")) {
+          return new Response(listHtml, { status: 200 });
+        }
+        return new Response(
+          `<div class="new_board_con"><h1>클라이언트 1.2.209 릴리즈</h1><p>프록시 테섭 본문</p></div>`,
+          { status: 200 },
+        );
+      });
+      const twNotice = await fetchLatestTestworldNotice(direct3, { proxyFetchImpl: proxy3 });
+      expect(direct3).toHaveBeenCalledTimes(2);
+      expect(proxy3).toHaveBeenCalledTimes(2);
+      expect(twNotice.bodyText).toContain("프록시 테섭 본문");
+
+      // 4) fetchLatestLiveNoticeViaCrawl
+      const direct4 = vi.fn<typeof fetch>(async () => cf403Response());
+      const proxy4 = vi.fn<typeof fetch>(async (input) => {
+        const url = String(input);
+        if (url.endsWith("/News/Update")) {
+          return new Response(liveListHtml, { status: 200 });
+        }
+        return new Response(SAMPLE_HTML, { status: 200 });
+      });
+      const liveNotice = await fetchLatestLiveNoticeViaCrawl(direct4, {
+        proxyFetchImpl: proxy4,
+      });
+      expect(direct4).toHaveBeenCalledTimes(2);
+      expect(proxy4).toHaveBeenCalledTimes(2);
+      expect(liveNotice.bodyText).toContain("볼텍스 스피어");
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("does not invoke proxy when direct fetch succeeds, returns non-403 errors, or returns non-Cloudflare 403", async () => {
+    const proxyFetch = vi.fn<typeof fetch>(async () => new Response(SAMPLE_HTML, { status: 200 }));
+    const url = "https://maplestory.nexon.com/news/update/816";
+
+    // Direct 200 -> proxy never called
+    const okFetch = vi.fn<typeof fetch>(async () => new Response(SAMPLE_HTML, { status: 200 }));
+    await fetchPatchNotice(url, okFetch, { proxyFetchImpl: proxyFetch });
+    expect(proxyFetch).not.toHaveBeenCalled();
+
+    // Direct 500 -> proxy never called
+    const err500Fetch = vi.fn<typeof fetch>(async () => new Response("Server Error", { status: 500 }));
+    await expect(
+      fetchPatchNotice(url, err500Fetch, { proxyFetchImpl: proxyFetch }),
+    ).rejects.toThrow(/500/);
+    expect(proxyFetch).not.toHaveBeenCalled();
+
+    // Direct non-Cloudflare 403 -> proxy never called
+    const plain403Fetch = vi.fn<typeof fetch>(
+      async () => new Response("Forbidden", { status: 403, headers: { server: "nginx" } }),
+    );
+    await expect(
+      fetchPatchNotice(url, plain403Fetch, { proxyFetchImpl: proxyFetch }),
+    ).rejects.toThrow(/접근 차단 응답/);
+    expect(proxyFetch).not.toHaveBeenCalled();
+  });
+
+  it("never routes Nexon Open API requests through the crawl proxy and only uses proxy for HTML fallback", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const proxyUrls: string[] = [];
+    const proxyFetch = vi.fn<typeof fetch>(async (input) => {
+      proxyUrls.push(String(input));
+      return new Response(SAMPLE_HTML, { status: 200 });
+    });
+
+    const directFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.includes("open.api.nexon.com")) {
+        return new Response(
+          JSON.stringify({
+            error: { name: "OPENAPI00010", message: "Maintenance" },
+          }),
+          { status: 400, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return cf403Response();
+    });
+
+    try {
+      const res = await fetchLivePatchNoticeWithFallback({
+        url: "https://maplestory.nexon.com/news/update/816",
+        apiKey: "valid_key",
+        fetchImpl: directFetch,
+        proxyFetchImpl: proxyFetch,
+      });
+      expect(res.source).toBe("html-crawl");
+      expect(proxyUrls).toEqual(["https://maplestory.nexon.com/news/update/816"]);
+      expect(proxyUrls.some((u) => u.includes("open.api.nexon.com"))).toBe(false);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("restricts crawl proxy targets to maplestory.nexon.com HTTPS only and redacts proxy credentials from errors", async () => {
+    expect(isAllowedCrawlProxyTarget("https://maplestory.nexon.com/testworld/main")).toBe(true);
+    expect(isAllowedCrawlProxyTarget("https://open.api.nexon.com/maplestory/v1/notice-update")).toBe(false);
+    expect(isAllowedCrawlProxyTarget("https://generativelanguage.googleapis.com/v1/models")).toBe(false);
+    expect(isAllowedCrawlProxyTarget("http://maplestory.nexon.com/news/update/816")).toBe(false);
+
+    const secretProxyUrl = "http://kr_user:s3cr3tPass!@proxy.internal.example:8080";
+    const proxyTransport = createCrawlProxyFetch(secretProxyUrl);
+    await expect(
+      proxyTransport("https://open.api.nexon.com/maplestory/v1/notice-update"),
+    ).rejects.toThrow(/maplestory\.nexon\.com/);
+
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const direct403 = vi.fn<typeof fetch>(async () => cf403Response());
+    const failingProxy = vi.fn<typeof fetch>(async () => {
+      throw new Error(
+        `connect ECONNREFUSED ${secretProxyUrl} (auth kr_user:s3cr3tPass!)`,
+      );
+    });
+
+    try {
+      await fetchPatchNotice(
+        "https://maplestory.nexon.com/news/update/816",
+        direct403,
+        { proxyUrl: secretProxyUrl, proxyFetchImpl: failingProxy },
+      );
+      expect.unreachable("should throw sanitized proxy error");
+    } catch (err) {
+      const message = (err as Error).message;
+      expect(message).toContain("[redacted-proxy]");
+      expect(message).not.toContain("kr_user");
+      expect(message).not.toContain("s3cr3tPass!");
+      expect(message).not.toContain("proxy.internal.example");
+      for (const call of warnSpy.mock.calls) {
+        expect(call.join(" ")).not.toContain("s3cr3tPass!");
+        expect(call.join(" ")).not.toContain("proxy.internal.example");
+      }
+    } finally {
+      warnSpy.mockRestore();
+    }
+
+    expect(
+      redactProxySecrets(
+        "failed via http://alice:topsecret@10.0.0.5:3128/path",
+      ),
+    ).toBe("failed via [redacted-proxy]/path");
   });
 });

@@ -5,13 +5,14 @@ import {
   useRef,
   useState,
 } from "react";
-import type { ReactNode, UIEvent } from "react";
+import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { X } from "lucide-react";
+import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import {
   useModalDeckSwipe,
   type SwipeCommitAction,
 } from "@/hooks/useModalSwipe";
+import { AccessibleScrollPane } from "./AccessibleScrollPane";
 
 const CARD_GAP_PX = 16;
 const SLIDE_DURATION_MS = 280;
@@ -19,6 +20,72 @@ const CANCEL_DURATION_MS = 220;
 
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+export interface ModalScrollMetrics {
+  scrollHeight: number;
+  clientHeight: number;
+  scrollTop: number;
+}
+
+export interface ModalRingTarget {
+  style: Pick<CSSStyleDeclaration, "setProperty">;
+}
+
+export function scheduleModalScrollUpdate(
+  scrollRafRef: { current: number | null },
+  scrollRef: { current: ModalScrollMetrics | null },
+  ringRef: { current: ModalRingTarget | null },
+  requestFrame: (cb: FrameRequestCallback) => number = (cb) =>
+    window.requestAnimationFrame(cb),
+): void {
+  if (scrollRafRef.current !== null) return;
+  scrollRafRef.current = requestFrame(() => {
+    scrollRafRef.current = null;
+    const ring = ringRef.current;
+    const el = scrollRef.current;
+    if (!ring || !el) return;
+    const max = el.scrollHeight - el.clientHeight;
+    if (max <= 0) {
+      ring.style.setProperty("--scroll-ratio", "0");
+      return;
+    }
+    const ratio =
+      max - el.scrollTop <= 2
+        ? 1
+        : Math.min(1, Math.max(0, el.scrollTop / max));
+    ring.style.setProperty(
+      "--scroll-ratio",
+      String(ratio >= 1 ? 1.005 : ratio),
+    );
+  });
+}
+
+export function cancelModalScrollUpdate(
+  scrollRafRef: { current: number | null },
+  cancelFrame: (id: number) => void = (id) => window.cancelAnimationFrame(id),
+): void {
+  if (scrollRafRef.current !== null) {
+    cancelFrame(scrollRafRef.current);
+    scrollRafRef.current = null;
+  }
+}
+
+export type PostNavFocusTarget = "prev" | "next" | "close";
+
+export function resolvePostNavFocusTarget(
+  direction: "prev" | "next",
+  hasPrev: boolean,
+  hasNext: boolean,
+): PostNavFocusTarget {
+  if (direction === "prev") {
+    if (hasPrev) return "prev";
+    if (hasNext) return "next";
+    return "close";
+  }
+  if (hasNext) return "next";
+  if (hasPrev) return "prev";
+  return "close";
+}
 
 export interface ModalSlideData {
   key: string;
@@ -71,9 +138,14 @@ export function ModalDialogShell({
   const animTimerRef = useRef<number | null>(null);
   const cancelHideTimerRef = useRef<number | null>(null);
   const transitionCleanupRef = useRef<(() => void) | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
 
   // Modal history / focus management refs
   const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const prevBtnRef = useRef<HTMLButtonElement>(null);
+  const nextBtnRef = useRef<HTMLButtonElement>(null);
+  const pendingNavFocusRef = useRef<"prev" | "next" | null>(null);
+  const prevSlideKeyRef = useRef<string | null>(null);
   const openRef = useRef(false);
   const pushedStateRef = useRef(false);
   const lastFocusedRef = useRef<HTMLElement | null>(null);
@@ -174,6 +246,7 @@ export function ModalDialogShell({
       } = commitCallbacksRef.current;
 
       if (action === "cancel") {
+        pendingNavFocusRef.current = null;
         clearPendingAnimation();
         isAnimatingRef.current = false;
         track.style.transition = prefersReducedMotion
@@ -186,6 +259,7 @@ export function ModalDialogShell({
 
       if (isAnimatingRef.current) return;
       if ((action === "prev" && !canPrev) || (action === "next" && !canNext)) {
+        pendingNavFocusRef.current = null;
         clearPendingAnimation();
         track.style.transition = prefersReducedMotion
           ? "none"
@@ -257,9 +331,21 @@ export function ModalDialogShell({
 
   navStateRef.current = { hasPrev, hasNext, animateTo };
 
+  const handleNavClick = useCallback(
+    (direction: "prev" | "next") => {
+      if (isAnimatingRef.current) return;
+      if (direction === "prev" && !hasPrev) return;
+      if (direction === "next" && !hasNext) return;
+      pendingNavFocusRef.current = direction;
+      animateTo(direction);
+    },
+    [hasPrev, hasNext, animateTo],
+  );
+
   // Synchronously reset track position, adjacent slot visibility, scroll position, and progress ring before paint when slide commits
   useIsomorphicLayoutEffect(() => {
     clearPendingAnimation();
+    cancelModalScrollUpdate(scrollRafRef);
     isAnimatingRef.current = false;
     if (trackRef.current) {
       trackRef.current.style.transition = "none";
@@ -271,6 +357,45 @@ export function ModalDialogShell({
     }
     if (ringRef.current) {
       ringRef.current.style.setProperty("--scroll-ratio", "0");
+    }
+
+    if (!open) {
+      prevSlideKeyRef.current = null;
+      pendingNavFocusRef.current = null;
+      return;
+    }
+
+    const nextKey = currentSlide?.key ?? null;
+    const prevKey = prevSlideKeyRef.current;
+    prevSlideKeyRef.current = nextKey;
+
+    if (prevKey !== null && nextKey !== null && prevKey !== nextKey) {
+      const pendingDirection = pendingNavFocusRef.current;
+      pendingNavFocusRef.current = null;
+
+      if (pendingDirection) {
+        const target = resolvePostNavFocusTarget(
+          pendingDirection,
+          commitCallbacksRef.current.hasPrev,
+          commitCallbacksRef.current.hasNext,
+        );
+        const targetEl =
+          target === "prev"
+            ? prevBtnRef.current
+            : target === "next"
+              ? nextBtnRef.current
+              : closeBtnRef.current;
+        if (targetEl && !targetEl.disabled) {
+          targetEl.focus();
+        } else {
+          closeBtnRef.current?.focus();
+        }
+      } else if (
+        overlayRef.current &&
+        !overlayRef.current.contains(document.activeElement)
+      ) {
+        closeBtnRef.current?.focus();
+      }
     }
   }, [currentSlide?.key, open, clearPendingAnimation, setTrackSliding]);
 
@@ -297,6 +422,7 @@ export function ModalDialogShell({
     trackRef,
     isAnimatingRef,
     onDragStart: () => {
+      pendingNavFocusRef.current = null;
       if (cancelHideTimerRef.current !== null) {
         window.clearTimeout(cancelHideTimerRef.current);
         cancelHideTimerRef.current = null;
@@ -437,9 +563,11 @@ export function ModalDialogShell({
 
       if (e.key === "ArrowLeft" && canPrev) {
         e.preventDefault();
+        pendingNavFocusRef.current = null;
         runAnimate("prev");
       } else if (e.key === "ArrowRight" && canNext) {
         e.preventDefault();
+        pendingNavFocusRef.current = null;
         runAnimate("next");
       }
     };
@@ -454,6 +582,7 @@ export function ModalDialogShell({
       window.removeEventListener("keydown", onKeyDown);
       backgroundEls.forEach((el) => el.removeAttribute("inert"));
       clearPendingAnimation();
+      cancelModalScrollUpdate(scrollRafRef);
       const last = lastFocusedRef.current;
       if (last && document.contains(last)) {
         try {
@@ -467,23 +596,8 @@ export function ModalDialogShell({
 
   if (!open || !currentSlide || typeof document === "undefined") return null;
 
-  const handleScroll = (e: UIEvent<HTMLDivElement>) => {
-    const ring = ringRef.current;
-    if (!ring) return;
-    const el = e.currentTarget;
-    const max = el.scrollHeight - el.clientHeight;
-    if (max <= 0) {
-      ring.style.setProperty("--scroll-ratio", "0");
-      return;
-    }
-    const ratio =
-      max - el.scrollTop <= 2
-        ? 1
-        : Math.min(1, Math.max(0, el.scrollTop / max));
-    ring.style.setProperty(
-      "--scroll-ratio",
-      String(ratio >= 1 ? 1.005 : ratio),
-    );
+  const handleScroll = () => {
+    scheduleModalScrollUpdate(scrollRafRef, scrollRef, ringRef);
   };
 
   const renderCard = (
@@ -539,24 +653,62 @@ export function ModalDialogShell({
             </div>
 
             {/* Scrollable Body */}
-            <div
+            <AccessibleScrollPane
               ref={isCurrent ? scrollRef : undefined}
+              active={isCurrent}
+              labelledBy={slide.labelledBy}
               onScroll={isCurrent ? handleScroll : undefined}
               className={`modal-scroll-hidden flex-1 min-h-0 ${
                 isCurrent
-                  ? "overflow-y-auto overscroll-contain touch-pan-y"
+                  ? "overflow-y-auto overscroll-contain touch-pan-y rounded-b-[15px]"
                   : "overflow-hidden"
               }`}
             >
               {slide.body}
-            </div>
+            </AccessibleScrollPane>
+
+            {/* Fixed Bottom Navigation Bar */}
+            {hasNav && (
+              <div className="shrink-0 bg-[var(--dock-bg)] border-t border-[var(--dock-border)] px-5 sm:px-8 py-2.5 flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  ref={isCurrent ? prevBtnRef : undefined}
+                  tabIndex={isCurrent ? 0 : -1}
+                  disabled={!hasPrev}
+                  onClick={isCurrent ? () => handleNavClick("prev") : undefined}
+                  className="min-h-10 min-w-10 px-3 inline-flex items-center justify-center gap-1.5 rounded-lg text-xs font-medium ui-ink-muted enabled:hover:ui-ink enabled:hover:bg-[var(--pill-bg)] transition-colors enabled:cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                  aria-label="이전 항목"
+                >
+                  <ChevronLeft
+                    className="h-4 w-4 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>이전</span>
+                </button>
+                <button
+                  type="button"
+                  ref={isCurrent ? nextBtnRef : undefined}
+                  tabIndex={isCurrent ? 0 : -1}
+                  disabled={!hasNext}
+                  onClick={isCurrent ? () => handleNavClick("next") : undefined}
+                  className="min-h-10 min-w-10 px-3 inline-flex items-center justify-center gap-1.5 rounded-lg text-xs font-medium ui-ink-muted enabled:hover:ui-ink enabled:hover:bg-[var(--pill-bg)] transition-colors enabled:cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                  aria-label="다음 항목"
+                >
+                  <span>다음</span>
+                  <ChevronRight
+                    className="h-4 w-4 shrink-0"
+                    aria-hidden="true"
+                  />
+                </button>
+              </div>
+            )}
 
             {/* Brief swipe hint pill on initial open */}
             {isCurrent && hasNav && (
               <div
                 role="status"
                 aria-live="polite"
-                className={`lg:hidden absolute bottom-4 left-1/2 -translate-x-1/2 z-20 pointer-events-none transition-all duration-300 ${
+                className={`lg:hidden absolute bottom-20 left-1/2 -translate-x-1/2 z-20 pointer-events-none transition-all duration-300 ${
                   showSwipeHint
                     ? "opacity-100 translate-y-0"
                     : "opacity-0 translate-y-2"
