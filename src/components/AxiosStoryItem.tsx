@@ -52,97 +52,60 @@ export function AxiosStoryItem({
     ? IMPACT_LABEL[primaryPersona.impact]
     : null;
 
-  return (
-    <article
-      ref={(el) => {
-        onRegisterElement?.(item.id, el);
-      }}
-      id={isSlim ? `item-slim-${item.id}` : `item-${item.id}`}
-      data-focused={isFocused ? "true" : "false"}
-      onPointerEnter={(e) => {
-        if (e.pointerType === "mouse") onHoverChange(true);
-      }}
-      onPointerLeave={(e) => {
-        if (e.pointerType === "mouse") onHoverChange(false);
-      }}
-      onClick={(e) => {
-        e.currentTarget.blur();
-        onOpenDetail();
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onOpenDetail();
-        }
-      }}
-      role="button"
-      tabIndex={0}
-      aria-labelledby={
-        isSlim ? `item-slim-title-${item.id}` : `item-title-${item.id}`
-      }
-      className={
-        isSlim
-          ? `group relative flex min-h-[68px] w-full cursor-pointer flex-col justify-between overflow-hidden rounded-none pl-3 pr-4 py-2.5 text-left ${
-              isFocused ? "rail-card-active" : "rail-card"
-            }`
-          : "axios-article group story-card"
-      }
-    >
-      {/* 1. Top Header Bar */}
-      <div
-        className={
-          isSlim
-            ? "flex h-5 shrink-0 items-center justify-between gap-2"
-            : "story-head"
-        }
+  if (isSlim) {
+    return (
+      <button
+        type="button"
+        ref={(el) => {
+          onRegisterElement?.(item.id, el);
+        }}
+        id={`item-slim-${item.id}`}
+        data-focused={isFocused ? "true" : "false"}
+        aria-current={isFocused ? "true" : undefined}
+        onPointerEnter={(e) => {
+          if (e.pointerType === "mouse") onHoverChange(true);
+        }}
+        onPointerLeave={(e) => {
+          if (e.pointerType === "mouse") onHoverChange(false);
+        }}
+        onClick={onOpenDetail}
+        className={`group relative flex min-h-[68px] w-full cursor-pointer flex-col justify-between overflow-hidden rounded-none pl-3 pr-4 py-2.5 text-left ${
+          isFocused ? "rail-card-active" : "rail-card"
+        }`}
       >
-        <div
-          className={
-            isSlim
-              ? "flex min-w-0 flex-nowrap items-center gap-1 overflow-hidden"
-              : "story-tags"
-          }
-        >
-          {isSlim && isFocused && (
-            <span
-              className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent-vivid)]"
-              aria-hidden="true"
-            />
-          )}
-          {item.categories.map((cat) => (
-            <span
-              key={cat}
-              className={
-                isSlim
-                  ? "inline-flex shrink-0 whitespace-nowrap items-center px-2 py-0.5 rounded bg-[var(--pill-bg)] text-[11px] font-bold tracking-[-0.01em] text-[var(--pill-ink)]"
-                  : "story-cat"
-              }
-            >
-              {CATEGORY_LABEL[cat]}
-            </span>
-          ))}
-          {effectiveRevision && (
-            <span
-              className={
-                isSlim
-                  ? `shrink-0 whitespace-nowrap text-[11px] font-bold tabular-nums ${revisionToneClass(effectiveRevision.kind)}`
-                  : `story-rev ${revisionToneClass(effectiveRevision.kind)}`
-              }
-            >
-              · {effectiveRevision.dateShort ? `${effectiveRevision.dateShort} ` : ""}
-              {revisionKindLabel(effectiveRevision.kind)}
-            </span>
-          )}
-        </div>
-        {isSlim ? (
-          <div className="flex max-w-[46%] shrink-0 items-center justify-end overflow-hidden">
+        <span className="flex h-5 w-full shrink-0 items-center justify-between gap-2">
+          <span className="flex min-w-0 flex-nowrap items-center gap-1 overflow-hidden">
+            {isFocused && (
+              <span
+                className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent-vivid)]"
+                aria-hidden="true"
+              />
+            )}
+            {item.categories.map((cat) => (
+              <span
+                key={cat}
+                className="inline-flex shrink-0 whitespace-nowrap items-center px-2 py-0.5 rounded bg-[var(--pill-bg)] text-[11px] font-bold tracking-[-0.01em] text-[var(--pill-ink)]"
+              >
+                {CATEGORY_LABEL[cat]}
+              </span>
+            ))}
+            {effectiveRevision && (
+              <span
+                className={`shrink-0 whitespace-nowrap text-[11px] font-bold tabular-nums ${revisionToneClass(effectiveRevision.kind)}`}
+              >
+                · {effectiveRevision.dateShort ? `${effectiveRevision.dateShort} ` : ""}
+                {revisionKindLabel(effectiveRevision.kind)}
+              </span>
+            )}
+          </span>
+          <span className="flex max-w-[46%] shrink-0 items-center justify-end overflow-hidden">
             {damagePct !== null ? (
               <span className="inline-flex shrink-0 whitespace-nowrap items-center rounded border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-[var(--badge-highlight-ink)]">
                 {damagePct > 0 ? "+" : ""}
                 {damagePct}%
               </span>
             ) : primaryPersona && primaryPersonaImp ? (
-              <div
+              <span
                 className="flex min-w-0 max-w-full items-center justify-end gap-1"
                 title={slimPersona.summaryText}
                 aria-label={slimPersona.summaryText}
@@ -161,7 +124,7 @@ export function AxiosStoryItem({
                     +{slimPersona.extraCount}
                   </span>
                 )}
-              </div>
+              </span>
             ) : item.bm_cost_breakdown ? (
               <span className="inline-flex shrink-0 whitespace-nowrap items-center rounded border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-[var(--badge-highlight-ink)]">
                 {formatKrw(item.bm_cost_breakdown.max_milestone_total)}
@@ -171,37 +134,76 @@ export function AxiosStoryItem({
                 <span className="truncate">{item.subtitle}</span>
               </span>
             ) : null}
-          </div>
-        ) : (
-          <span aria-hidden="true" className="story-more">
-            <span>자세히 보기</span>
-            <span>→</span>
           </span>
-        )}
+        </span>
+        <span
+          className={`mt-1.5 block w-full truncate text-[0.9375rem] leading-[1.35] tracking-[-0.02em] ${
+            isFocused
+              ? "ui-ink font-bold"
+              : "ui-ink-sub font-semibold group-hover:ui-ink"
+          }`}
+        >
+          {item.title}
+        </span>
+      </button>
+    );
+  }
+
+  return (
+    <article
+      ref={(el) => {
+        onRegisterElement?.(item.id, el);
+      }}
+      id={`item-${item.id}`}
+      data-focused={isFocused ? "true" : "false"}
+      onPointerEnter={(e) => {
+        if (e.pointerType === "mouse") onHoverChange(true);
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType === "mouse") onHoverChange(false);
+      }}
+      className="axios-article group story-card"
+    >
+      {/* 1. Top Header Bar */}
+      <div className="story-head">
+        <div className="story-tags">
+          {item.categories.map((cat) => (
+            <span key={cat} className="story-cat">
+              {CATEGORY_LABEL[cat]}
+            </span>
+          ))}
+          {effectiveRevision && (
+            <span
+              className={`story-rev ${revisionToneClass(effectiveRevision.kind)}`}
+            >
+              · {effectiveRevision.dateShort ? `${effectiveRevision.dateShort} ` : ""}
+              {revisionKindLabel(effectiveRevision.kind)}
+            </span>
+          )}
+        </div>
+        <span aria-hidden="true" className="story-more">
+          <span>자세히 보기</span>
+          <span>→</span>
+        </span>
       </div>
 
       {/* 2. Headline & Summary — content-sized to avoid clipping critical numbers */}
-      <div className={isSlim ? "contents" : "story-body"}>
-        <div className={isSlim ? "mt-1.5 min-w-0" : "story-lead"}>
-          <h2
-            id={isSlim ? `item-slim-title-${item.id}` : `item-title-${item.id}`}
-            className={
-              isSlim
-                ? `truncate text-[0.9375rem] leading-[1.35] tracking-[-0.02em] ${
-                    isFocused
-                      ? "ui-ink font-bold"
-                      : "ui-ink-sub font-semibold group-hover:ui-ink"
-                  }`
-                : "story-title"
-            }
-          >
-            {item.title}
+      <div className="story-body">
+        <div className="story-lead">
+          <h2 id={`item-title-${item.id}`} className="story-title">
+            <button
+              type="button"
+              onClick={onOpenDetail}
+              className="card-open-trigger inline text-left"
+            >
+              {item.title}
+            </button>
           </h2>
-          {!isSlim && <p className="story-summary">{item.summary}</p>}
+          <p className="story-summary">{item.summary}</p>
         </div>
 
         {/* 3. Core Details — wrapped cleanly to 2 lines so numbers & caveats stay readable */}
-        {!isSlim && details.length > 0 && (
+        {details.length > 0 && (
           <ul className="story-bullets">
             {details.slice(0, 2).map((d, idx) => (
               <li key={idx} className="story-bullet">
@@ -214,7 +216,7 @@ export function AxiosStoryItem({
       </div>
 
       {/* 4. Scannable Metadata (3-tier hierarchy: Sunburst KPI, Persona/Category Pill, Bordered Chip + Warning Strip) */}
-      {!isSlim && hasMeta && (
+      {hasMeta && (
         <div className="story-meta">
           <div className="story-meta-row">
             {item.balance_analysis && (

@@ -576,7 +576,7 @@
 
 /* Story grid card classes (shared across 25-50+ SSR cards to keep uncached HTML lean) */
 .story-card {
-  @apply flex flex-col justify-between min-h-[320px] h-full rounded-2xl p-5 sm:p-6 cursor-pointer text-left;
+  @apply relative flex flex-col justify-between min-h-[320px] h-full rounded-2xl p-5 sm:p-6 cursor-pointer text-left;
 }
 .story-head {
   @apply pb-3 border-b flex shrink-0 items-center justify-between gap-2;
@@ -667,24 +667,24 @@
   @apply flex items-start gap-1.5 rounded-md bg-[var(--bg-inset-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--tone-warning)];
 }
 
-/* Stretched full-card button overlay for PatchOverviewCard: keeps the <a>
-   inside the card independent instead of nesting interactive controls. */
-.overview-card-open {
+/* Stretched full-card button overlay for semantic <article> cards:
+   keeps nested interactive controls independent instead of nesting roles. */
+.card-open-trigger {
   cursor: pointer;
 }
 
-.overview-card-open::after {
+.card-open-trigger::after {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: 1rem;
 }
 
-.overview-card-open:focus-visible {
+.card-open-trigger:focus-visible {
   outline: none;
 }
 
-.overview-card-open:focus-visible::after {
+.card-open-trigger:focus-visible::after {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
