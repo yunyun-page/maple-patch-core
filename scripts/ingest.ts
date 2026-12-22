@@ -15,11 +15,15 @@ import {
   isCloudflareBlockError,
   isGameMaintenanceError,
   loadRawNotice,
+  redactProxySecrets,
 } from "@/pipeline/fetcher";
 import { extractVersionFromTitle } from "@/pipeline/nexonApi";
 import { analyzePatch } from "@/pipeline/analyzer";
 import { rebuildPatchIndexFile } from "@/lib/patchIndex";
-import { shouldPauseLiveSyncDuringTestWeek } from "@/lib/patchCycle";
+import {
+  findPrecedingTestworldPatch,
+  shouldPauseLiveSyncDuringTestWeek,
+} from "@/lib/patchCycle";
 import { PatchIndexSchema, type PatchIndexEntry } from "@/lib/schema";
 
 interface CliArgs {
@@ -28,6 +32,7 @@ interface CliArgs {
   version?: string;
   server: "live" | "test";
   prev?: string;
+  noAutoPrev: boolean;
   publishedAt: string;
   dateExplicit: boolean;
   latest: boolean;
@@ -116,6 +121,7 @@ export function parseArgs(argv: string[]): CliArgs {
     version,
     server,
     prev,
+    noAutoPrev: Boolean(map.get("no-auto-prev")),
     publishedAt: dateExplicit
       ? String(map.get("date"))
       : new Date().toISOString().slice(0, 10),
@@ -165,21 +171,32 @@ export function validateNoticeUrlForServer(
   }
 }
 
+export interface MaintenanceDeferralState {
+  count: number;
+  firstAt?: string;
+  lastAt?: string;
+}
+
 export interface CloudflareBlockState {
   count: number;
+  firstAt?: string;
   lastAt?: string;
+  maintenance?: MaintenanceDeferralState;
 }
 
 export const DEFAULT_CF_MAX_CONSECUTIVE_BLOCKS = 3;
 export const DEFAULT_CF_STREAK_TTL_HOURS = 12;
+export const DEFAULT_CF_MAX_DEFERRAL_HOURS = 2;
+export const DEFAULT_MAINTENANCE_MAX_DEFERRAL_HOURS = 6;
+export const DEFAULT_MAINTENANCE_STREAK_TTL_HOURS = 12;
 
-export function normalizeCloudflareBlockState(
+export function normalizeMaintenanceState(
   raw: unknown,
   nowMs = Date.now(),
-  ttlHours = DEFAULT_CF_STREAK_TTL_HOURS,
-): CloudflareBlockState {
+  ttlHours = DEFAULT_MAINTENANCE_STREAK_TTL_HOURS,
+): MaintenanceDeferralState {
   if (!raw || typeof raw !== "object") return { count: 0 };
-  const record = raw as { count?: unknown; lastAt?: unknown };
+  const record = raw as { count?: unknown; firstAt?: unknown; lastAt?: unknown };
   const count =
     typeof record.count === "number" &&
     Number.isInteger(record.count) &&
@@ -192,7 +209,58 @@ export function normalizeCloudflareBlockState(
   if (!Number.isFinite(lastMs)) return { count: 0 };
   const ttlMs = Math.max(1, ttlHours) * 3_600_000;
   if (nowMs - lastMs > ttlMs) return { count: 0 };
-  return { count, lastAt: record.lastAt };
+  const firstAt =
+    typeof record.firstAt === "string" && Number.isFinite(Date.parse(record.firstAt))
+      ? record.firstAt
+      : undefined;
+  return {
+    count,
+    ...(firstAt ? { firstAt } : {}),
+    lastAt: record.lastAt,
+  };
+}
+
+export function normalizeCloudflareBlockState(
+  raw: unknown,
+  nowMs = Date.now(),
+  ttlHours = DEFAULT_CF_STREAK_TTL_HOURS,
+): CloudflareBlockState {
+  if (!raw || typeof raw !== "object") return { count: 0 };
+  const record = raw as {
+    count?: unknown;
+    firstAt?: unknown;
+    lastAt?: unknown;
+    maintenance?: unknown;
+  };
+  const maintenance = normalizeMaintenanceState(
+    record.maintenance,
+    nowMs,
+    DEFAULT_MAINTENANCE_STREAK_TTL_HOURS,
+  );
+  const maintenanceField = maintenance.count > 0 ? { maintenance } : {};
+
+  const count =
+    typeof record.count === "number" &&
+    Number.isInteger(record.count) &&
+    record.count > 0
+      ? record.count
+      : 0;
+  if (count === 0) return { count: 0, ...maintenanceField };
+  if (typeof record.lastAt !== "string") return { count: 0, ...maintenanceField };
+  const lastMs = Date.parse(record.lastAt);
+  if (!Number.isFinite(lastMs)) return { count: 0, ...maintenanceField };
+  const ttlMs = Math.max(1, ttlHours) * 3_600_000;
+  if (nowMs - lastMs > ttlMs) return { count: 0, ...maintenanceField };
+  const firstAt =
+    typeof record.firstAt === "string" && Number.isFinite(Date.parse(record.firstAt))
+      ? record.firstAt
+      : undefined;
+  return {
+    count,
+    ...(firstAt ? { firstAt } : {}),
+    lastAt: record.lastAt,
+    ...maintenanceField,
+  };
 }
 
 export function evaluateCloudflareBlockFailure(params: {
@@ -200,16 +268,24 @@ export function evaluateCloudflareBlockFailure(params: {
   stateFile?: string;
   prevState: CloudflareBlockState;
   maxConsecutiveBlocks?: number;
+  maxDeferralHours?: number;
   nowIso?: string;
 }): {
   shouldDefer: boolean;
   nextState: CloudflareBlockState;
   dirty: boolean;
   threshold: number;
+  maxDeferralHours: number;
+  elapsedMs: number;
+  breachReason?: "count" | "elapsed" | "immediate";
 } {
   const threshold = Math.max(
     1,
     Math.floor(params.maxConsecutiveBlocks ?? DEFAULT_CF_MAX_CONSECUTIVE_BLOCKS),
+  );
+  const maxDeferralHours = Math.max(
+    0,
+    params.maxDeferralHours ?? DEFAULT_CF_MAX_DEFERRAL_HOURS,
   );
   if (!params.stateFile || !params.args.latest || params.args.force) {
     return {
@@ -217,17 +293,48 @@ export function evaluateCloudflareBlockFailure(params: {
       nextState: params.prevState,
       dirty: false,
       threshold,
+      maxDeferralHours,
+      elapsedMs: 0,
+      breachReason: "immediate",
     };
   }
+  const nowIso = params.nowIso ?? new Date().toISOString();
+  const nowMs = Date.parse(nowIso);
   const nextCount = params.prevState.count + 1;
+  const firstAt =
+    params.prevState.count > 0
+      ? (params.prevState.firstAt ?? params.prevState.lastAt ?? nowIso)
+      : nowIso;
+  const firstMs = Date.parse(firstAt);
+  const elapsedMs =
+    Number.isFinite(firstMs) && Number.isFinite(nowMs)
+      ? Math.max(0, nowMs - firstMs)
+      : 0;
+  const maxElapsedMs = maxDeferralHours * 3_600_000;
+  const elapsedBreached = maxElapsedMs > 0 && elapsedMs >= maxElapsedMs;
+  const countBreached = nextCount >= threshold;
+  const shouldDefer = !elapsedBreached && !countBreached;
+  const breachReason = elapsedBreached
+    ? "elapsed"
+    : countBreached
+      ? "count"
+      : undefined;
+
   return {
-    shouldDefer: nextCount < threshold,
+    shouldDefer,
     nextState: {
       count: nextCount,
-      lastAt: params.nowIso ?? new Date().toISOString(),
+      firstAt,
+      lastAt: nowIso,
+      ...(params.prevState.maintenance?.count
+        ? { maintenance: params.prevState.maintenance }
+        : {}),
     },
     dirty: true,
     threshold,
+    maxDeferralHours,
+    elapsedMs,
+    ...(breachReason ? { breachReason } : {}),
   };
 }
 
@@ -239,7 +346,10 @@ export function evaluateCloudflareRecovery(params: {
   nextState: CloudflareBlockState;
   dirty: boolean;
 } {
-  if (!params.stateFile || params.prevState.count <= 0) {
+  const hasActiveMaintenance = Boolean(
+    params.prevState.maintenance && params.prevState.maintenance.count > 0,
+  );
+  if (!params.stateFile || (params.prevState.count <= 0 && !hasActiveMaintenance)) {
     return { nextState: { count: 0 }, dirty: false };
   }
   return {
@@ -262,6 +372,68 @@ export function shouldDeferForMaintenance(
     !args.force &&
     isGameMaintenanceError(err)
   );
+}
+
+/**
+ * 본섭 게임 점검(OPENAPI00010 + HTML 폴백 실패)을 최대 유예 시간(기본 6시간)까지만 유예하고,
+ * 벽시계 경과 시간이 상한에 도달하면 실패 처리해 알림이 발송되도록 합니다.
+ */
+export function evaluateMaintenanceFailure(params: {
+  args: Pick<CliArgs, "server" | "latest" | "force">;
+  err: unknown;
+  stateFile?: string;
+  prevState?: MaintenanceDeferralState;
+  maxDeferralHours?: number;
+  nowIso?: string;
+}): {
+  shouldDefer: boolean;
+  nextState: MaintenanceDeferralState;
+  dirty: boolean;
+  maxDeferralHours: number;
+  elapsedMs: number;
+  breachReason?: "elapsed" | "immediate";
+} {
+  const maxDeferralHours = Math.max(
+    0,
+    params.maxDeferralHours ?? DEFAULT_MAINTENANCE_MAX_DEFERRAL_HOURS,
+  );
+  const prev = params.prevState ?? { count: 0 };
+  if (!shouldDeferForMaintenance(params.args, params.err) || !params.stateFile) {
+    return {
+      shouldDefer: false,
+      nextState: prev,
+      dirty: false,
+      maxDeferralHours,
+      elapsedMs: 0,
+      breachReason: "immediate",
+    };
+  }
+
+  const nowIso = params.nowIso ?? new Date().toISOString();
+  const nowMs = Date.parse(nowIso);
+  const nextCount = prev.count + 1;
+  const firstAt =
+    prev.count > 0 ? (prev.firstAt ?? prev.lastAt ?? nowIso) : nowIso;
+  const firstMs = Date.parse(firstAt);
+  const elapsedMs =
+    Number.isFinite(firstMs) && Number.isFinite(nowMs)
+      ? Math.max(0, nowMs - firstMs)
+      : 0;
+  const maxElapsedMs = maxDeferralHours * 3_600_000;
+  const elapsedBreached = maxElapsedMs > 0 && elapsedMs >= maxElapsedMs;
+
+  return {
+    shouldDefer: !elapsedBreached,
+    nextState: {
+      count: nextCount,
+      firstAt,
+      lastAt: nowIso,
+    },
+    dirty: true,
+    maxDeferralHours,
+    elapsedMs,
+    ...(elapsedBreached ? { breachReason: "elapsed" } : {}),
+  };
 }
 
 /** 기존 패치보다 항목 수가 비정상적으로 급감(50% 미만)하면 덮어쓰기를 차단합니다. */
@@ -287,6 +459,97 @@ async function readIfExists(filePath: string): Promise<string | null> {
   }
 }
 
+export type PrevComparisonSource =
+  | "explicit"
+  | "auto-testworld"
+  | "self-revision"
+  | "none";
+
+export interface ResolvedPrevComparison {
+  prevRawText: string | null;
+  previousVersionId: string | null;
+  targetId: string | null;
+  source: PrevComparisonSource;
+}
+
+/**
+ * 이전 버전 비교 대상을 결정합니다.
+ * 우선순위:
+ * 1) 명시적 --prev
+ * 2) 사후 수정 공지(기존 메타 해시와 다른 경우) → 자기 자신의 직전 원문(data/raw/<patchId>.txt)
+ * 3) 본섭(--server live) 자동 테섭 매칭(--no-auto-prev 미지정 시) → data/raw/<testId>.txt 존재 확인 후 사용
+ * 4) 그 외 → 비교 없음(none)
+ */
+export async function resolvePrevComparison(params: {
+  server: "live" | "test";
+  patchId: string;
+  publishedAt: string;
+  explicitPrev?: string;
+  noAutoPrev: boolean;
+  isSelfRevision: boolean;
+  existingEntries: PatchIndexEntry[];
+  rawDir: string;
+  rawPath: string;
+}): Promise<ResolvedPrevComparison> {
+  if (params.explicitPrev) {
+    const prevRawText = await readIfExists(
+      path.join(params.rawDir, `${params.explicitPrev}.txt`),
+    );
+    return {
+      prevRawText,
+      previousVersionId: params.explicitPrev,
+      targetId: params.explicitPrev,
+      source: "explicit",
+    };
+  }
+
+  if (params.isSelfRevision) {
+    const prevRawText = await readIfExists(params.rawPath);
+    if (prevRawText !== null) {
+      return {
+        prevRawText,
+        previousVersionId: null,
+        targetId: params.patchId,
+        source: "self-revision",
+      };
+    }
+    return {
+      prevRawText: null,
+      previousVersionId: null,
+      targetId: null,
+      source: "none",
+    };
+  }
+
+  if (params.server === "live" && !params.noAutoPrev) {
+    const precedingTest = findPrecedingTestworldPatch({
+      targetLivePatchId: params.patchId,
+      targetLivePublishedAt: params.publishedAt,
+      existingEntries: params.existingEntries,
+    });
+    if (precedingTest && isSafeId(precedingTest.id)) {
+      const prevRawText = await readIfExists(
+        path.join(params.rawDir, `${precedingTest.id}.txt`),
+      );
+      if (prevRawText !== null) {
+        return {
+          prevRawText,
+          previousVersionId: precedingTest.id,
+          targetId: precedingTest.id,
+          source: "auto-testworld",
+        };
+      }
+    }
+  }
+
+  return {
+    prevRawText: null,
+    previousVersionId: null,
+    targetId: null,
+    source: "none",
+  };
+}
+
 /** 임시 파일에 쓴 뒤 rename해 중간에 깨진 JSON이 남지 않게 합니다. */
 async function writeFileAtomic(
   targetPath: string,
@@ -307,14 +570,49 @@ async function appendStepSummary(markdown: string): Promise<void> {
   }
 }
 
+function sanitizeGithubOutputValue(value: string, maxLen = 500): string {
+  return redactProxySecrets(value)
+    .replace(/[\r\n]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLen);
+}
+
 async function appendGithubOutput(key: string, value: string): Promise<void> {
   const outputPath = process.env.GITHUB_OUTPUT?.trim();
   if (!outputPath) return;
   try {
-    await appendFile(outputPath, `${key}=${value}\n`, "utf-8");
+    await appendFile(
+      outputPath,
+      `${key}=${sanitizeGithubOutputValue(value)}\n`,
+      "utf-8",
+    );
   } catch {
     // Non-fatal: ignore output write errors
   }
+}
+
+async function emitIngestOutputs(
+  outputs: Record<string, string | number | boolean | undefined>,
+): Promise<void> {
+  for (const [key, value] of Object.entries(outputs)) {
+    if (value === undefined) continue;
+    await appendGithubOutput(key, String(value));
+  }
+}
+
+function parsePositiveNumber(raw: string | undefined, fallback: number): number {
+  if (!raw || !raw.trim()) return fallback;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function formatElapsedMinutes(elapsedMs: number): string {
+  const minutes = Math.round(elapsedMs / 60_000);
+  if (minutes < 60) return `${minutes}분`;
+  const hours = Math.floor(minutes / 60);
+  const rem = minutes % 60;
+  return rem > 0 ? `${hours}시간 ${rem}분` : `${hours}시간`;
 }
 
 async function readCloudflareBlockState(
@@ -399,7 +697,7 @@ async function main() {
   if (args.url) validateNoticeUrlForServer(args.url, args.server);
   if (!args.url && !args.file && !args.latest && args.noticeId === undefined) {
     throw new Error(
-      "사용법: npm run ingest -- (--latest | --notice-id <ID> | --url <URL> | --file <PATH>) [--version <1.2.421>] [--server live|test] [--prev <id>] [--crawl] [--force] [--dry-run]",
+      "사용법: npm run ingest -- (--latest | --notice-id <ID> | --url <URL> | --file <PATH>) [--version <1.2.421>] [--server live|test] [--prev <id>] [--no-auto-prev] [--crawl] [--force] [--dry-run]",
     );
   }
 
@@ -419,12 +717,22 @@ async function main() {
   await mkdir(patchesDir, { recursive: true });
 
   const cfStateFile = process.env.INGEST_CF_STATE_FILE?.trim() || undefined;
-  const cfMaxBlocks =
-    Number(process.env.INGEST_CF_MAX_CONSECUTIVE_BLOCKS) ||
-    DEFAULT_CF_MAX_CONSECUTIVE_BLOCKS;
-  const cfTtlHours =
-    Number(process.env.INGEST_CF_STREAK_TTL_HOURS) ||
-    DEFAULT_CF_STREAK_TTL_HOURS;
+  const cfMaxBlocks = parsePositiveNumber(
+    process.env.INGEST_CF_MAX_CONSECUTIVE_BLOCKS,
+    DEFAULT_CF_MAX_CONSECUTIVE_BLOCKS,
+  );
+  const cfTtlHours = parsePositiveNumber(
+    process.env.INGEST_CF_STREAK_TTL_HOURS,
+    DEFAULT_CF_STREAK_TTL_HOURS,
+  );
+  const cfMaxDeferralHours = parsePositiveNumber(
+    process.env.INGEST_CF_MAX_DEFERRAL_HOURS,
+    DEFAULT_CF_MAX_DEFERRAL_HOURS,
+  );
+  const maintenanceMaxDeferralHours = parsePositiveNumber(
+    process.env.INGEST_MAINTENANCE_MAX_DEFERRAL_HOURS,
+    DEFAULT_MAINTENANCE_MAX_DEFERRAL_HOURS,
+  );
   const prevCfState = await readCloudflareBlockState(cfStateFile, cfTtlHours);
 
   console.log(`[ingest] 패치 원문 수집 시작 (server=${args.server})`);
@@ -441,47 +749,127 @@ async function main() {
     }
   } catch (err) {
     if (shouldDeferForMaintenance(args, err)) {
-      const message = err instanceof Error ? err.message : String(err);
-      console.log(
-        `[ingest] ${message} — 게임 점검 종료 후 다음 스케줄에서 자동 재시도합니다.`,
+      const safeMessage = redactProxySecrets(
+        err instanceof Error ? err.message : String(err),
       );
-      await appendStepSummary(
-        formatSummaryTable([
-          ["상태", "⏸️ 게임 점검 중 대기 (다음 스케줄 자동 재시도 · 비용 0원)"],
-          ["원인", message],
-        ]),
-      );
-      return;
-    }
-    if (isCloudflareBlockError(err)) {
-      const decision = evaluateCloudflareBlockFailure({
+      const decision = evaluateMaintenanceFailure({
         args,
+        err,
         stateFile: cfStateFile,
-        prevState: prevCfState,
-        maxConsecutiveBlocks: cfMaxBlocks,
+        prevState: prevCfState.maintenance,
+        maxDeferralHours: maintenanceMaxDeferralHours,
       });
       if (decision.dirty && cfStateFile) {
-        await writeCloudflareBlockState(cfStateFile, decision.nextState);
+        await writeCloudflareBlockState(cfStateFile, {
+          ...prevCfState,
+          maintenance: decision.nextState,
+        });
         await appendGithubOutput("cf_state_dirty", "true");
       }
+      const elapsedMinutes = Math.round(decision.elapsedMs / 60_000);
       if (decision.shouldDefer) {
+        await emitIngestOutputs({
+          ingest_status: "deferred",
+          alert_needed: "false",
+          alert_error_type: "game_maintenance",
+          alert_server: args.server,
+          alert_reason: "maintenance_deferred",
+          alert_consecutive_count: decision.nextState.count,
+          alert_first_at: decision.nextState.firstAt ?? "",
+          alert_elapsed_minutes: elapsedMinutes,
+          alert_message: safeMessage,
+        });
         console.log(
-          `::warning::Cloudflare 일시 차단 감지 (연속 ${decision.nextState.count}/${decision.threshold}회 — 다음 스케줄에서 새 러너로 자동 재시도): ${err.message}`,
+          `[ingest] ${safeMessage} — 게임 점검 유예 중 (경과 ${formatElapsedMinutes(decision.elapsedMs)} / 상한 ${decision.maxDeferralHours}시간, ${decision.nextState.count}회차). 다음 스케줄에서 자동 재시도합니다.`,
         );
         await appendStepSummary(
           formatSummaryTable([
             [
               "상태",
-              `⏸️ Cloudflare 일시 차단 대기 (연속 ${decision.nextState.count}/${decision.threshold}회 · 다음 스케줄 자동 재시도)`,
+              `⏸️ 게임 점검 중 대기 (경과 ${formatElapsedMinutes(decision.elapsedMs)} / 상한 ${decision.maxDeferralHours}시간 · 비용 0원)`,
             ],
-            ["원인", err.message],
+            ["원인", safeMessage],
           ]),
         );
         return;
       }
       if (decision.dirty) {
+        await emitIngestOutputs({
+          ingest_status: "failed",
+          alert_needed: "true",
+          alert_error_type: "game_maintenance",
+          alert_server: args.server,
+          alert_reason: "maintenance_elapsed_cap",
+          alert_consecutive_count: decision.nextState.count,
+          alert_first_at: decision.nextState.firstAt ?? "",
+          alert_elapsed_minutes: elapsedMinutes,
+          alert_message: safeMessage,
+        });
         throw new Error(
-          `Cloudflare 403 차단이 연속 ${decision.nextState.count}회(임계치 ${decision.threshold}회) 지속되어 실패 처리합니다: ${err.message}`,
+          `게임 점검/폴백 차단이 ${formatElapsedMinutes(decision.elapsedMs)}(상한 ${decision.maxDeferralHours}시간, 연속 ${decision.nextState.count}회) 지속되어 실패 처리합니다: ${safeMessage}`,
+        );
+      }
+    }
+    if (isCloudflareBlockError(err)) {
+      const safeMessage = redactProxySecrets(err.message);
+      const decision = evaluateCloudflareBlockFailure({
+        args,
+        stateFile: cfStateFile,
+        prevState: prevCfState,
+        maxConsecutiveBlocks: cfMaxBlocks,
+        maxDeferralHours: cfMaxDeferralHours,
+      });
+      if (decision.dirty && cfStateFile) {
+        await writeCloudflareBlockState(cfStateFile, decision.nextState);
+        await appendGithubOutput("cf_state_dirty", "true");
+      }
+      const elapsedMinutes = Math.round(decision.elapsedMs / 60_000);
+      if (decision.shouldDefer) {
+        await emitIngestOutputs({
+          ingest_status: "deferred",
+          alert_needed: "false",
+          alert_error_type: "cloudflare_403",
+          alert_server: args.server,
+          alert_reason: "cloudflare_deferred",
+          alert_consecutive_count: decision.nextState.count,
+          alert_first_at: decision.nextState.firstAt ?? "",
+          alert_elapsed_minutes: elapsedMinutes,
+          alert_message: safeMessage,
+        });
+        console.log(
+          `::warning::Cloudflare 일시 차단 감지 (연속 ${decision.nextState.count}/${decision.threshold}회, 경과 ${formatElapsedMinutes(decision.elapsedMs)}/${decision.maxDeferralHours}시간 — 다음 스케줄에서 자동 재시도): ${safeMessage}`,
+        );
+        await appendStepSummary(
+          formatSummaryTable([
+            [
+              "상태",
+              `⏸️ Cloudflare 일시 차단 대기 (연속 ${decision.nextState.count}/${decision.threshold}회 · 경과 ${formatElapsedMinutes(decision.elapsedMs)}/${decision.maxDeferralHours}시간)`,
+            ],
+            ["원인", safeMessage],
+          ]),
+        );
+        return;
+      }
+      if (decision.dirty) {
+        const reasonCode =
+          decision.breachReason === "elapsed" ? "elapsed_cap" : "count_cap";
+        await emitIngestOutputs({
+          ingest_status: "failed",
+          alert_needed: "true",
+          alert_error_type: "cloudflare_403",
+          alert_server: args.server,
+          alert_reason: reasonCode,
+          alert_consecutive_count: decision.nextState.count,
+          alert_first_at: decision.nextState.firstAt ?? "",
+          alert_elapsed_minutes: elapsedMinutes,
+          alert_message: safeMessage,
+        });
+        const breachDetail =
+          decision.breachReason === "elapsed"
+            ? `경과 ${formatElapsedMinutes(decision.elapsedMs)}(상한 ${decision.maxDeferralHours}시간, 연속 ${decision.nextState.count}회)`
+            : `연속 ${decision.nextState.count}회(임계치 ${decision.threshold}회, 경과 ${formatElapsedMinutes(decision.elapsedMs)})`;
+        throw new Error(
+          `Cloudflare 403 차단이 ${breachDetail} 지속되어 실패 처리합니다: ${safeMessage}`,
         );
       }
     }
@@ -521,10 +909,8 @@ async function main() {
     `[ingest] 수집 완료: ${patchId} (source=${fetched.source ?? "unknown"}, publishedAt=${publishedAt}, updatedAt=${updatedAt})`,
   );
 
-  // 테섭 메인 패치 주간이 진행 중일 때는 이전 본섭 패치의 자동 갱신을 정지합니다.
-  // (새 본섭 정식 패치가 올라오거나 --force / --url / --file 지정 시에는 정상 진행)
-  if (args.server === "live" && !args.file && !args.url) {
-    let existingEntries: PatchIndexEntry[] = [];
+  let existingEntries: PatchIndexEntry[] = [];
+  if (args.server === "live") {
     const indexRaw = await readIfExists(path.join(patchesDir, "index.json"));
     if (indexRaw) {
       try {
@@ -533,6 +919,11 @@ async function main() {
         existingEntries = [];
       }
     }
+  }
+
+  // 테섭 메인 패치 주간이 진행 중일 때는 이전 본섭 패치의 자동 갱신을 정지합니다.
+  // (새 본섭 정식 패치가 올라오거나 --force / --url / --file 지정 시에는 정상 진행)
+  if (args.server === "live" && !args.file && !args.url) {
     const pauseCheck = shouldPauseLiveSyncDuringTestWeek({
       fetchedLivePatchId: patchId,
       fetchedLivePublishedAt: publishedAt,
@@ -553,6 +944,11 @@ async function main() {
           ],
         ]),
       );
+      await emitIngestOutputs({
+        ingest_status: "ok",
+        alert_needed: "false",
+        alert_server: args.server,
+      });
       return;
     }
   }
@@ -594,6 +990,11 @@ async function main() {
           ["SHA-256", `\`${fetched.sha256.slice(0, 12)}\``],
         ]),
       );
+      await emitIngestOutputs({
+        ingest_status: "ok",
+        alert_needed: "false",
+        alert_server: args.server,
+      });
       return;
     }
     if (existingSha256 === fetched.sha256) {
@@ -617,13 +1018,26 @@ async function main() {
     }
   }
 
-  let prevRawText: string | null = null;
-  if (args.prev) {
-    prevRawText = await readIfExists(path.join(rawDir, `${args.prev}.txt`));
-  } else if (existingMetaRaw && existingSha256 && existingSha256 !== fetched.sha256) {
-    // Same patch revised after publication: diff against its own prior raw snapshot
-    prevRawText = await readIfExists(rawPath);
-  }
+  const isSelfRevision = Boolean(
+    existingMetaRaw && existingSha256 && existingSha256 !== fetched.sha256,
+  );
+  const prevComparison = await resolvePrevComparison({
+    server: args.server,
+    patchId,
+    publishedAt,
+    explicitPrev: args.prev,
+    noAutoPrev: args.noAutoPrev,
+    isSelfRevision,
+    existingEntries,
+    rawDir,
+    rawPath,
+  });
+  const prevComparisonSummary = prevComparison.targetId
+    ? `\`${prevComparison.targetId}\` (\`${prevComparison.source}\`)`
+    : `없음 (\`${prevComparison.source}\`)`;
+  console.log(
+    `[ingest] 이전 버전 비교 대상: ${prevComparison.targetId ?? "없음"} (source=${prevComparison.source})`,
+  );
 
   const metaPayload: Record<string, unknown> = {
     patchId,
@@ -657,9 +1071,15 @@ async function main() {
           `\`${fetched.source ?? "unknown"}\`${fetched.noticeId ? ` (notice_id: \`${fetched.noticeId}\`)` : ""}`,
         ],
         ["본문 길이", `${fetched.bodyText.length.toLocaleString("en-US")}자`],
+        ["이전 버전 비교", prevComparisonSummary],
         ["SHA-256", `\`${fetched.sha256.slice(0, 12)}\``],
       ]),
     );
+    await emitIngestOutputs({
+      ingest_status: "ok",
+      alert_needed: "false",
+      alert_server: args.server,
+    });
     return;
   }
 
@@ -676,8 +1096,8 @@ async function main() {
     publishedAt,
     updatedAt,
     ...(periodEnd ? { periodEnd } : {}),
-    prevRawText,
-    previousVersionId: args.prev ?? null,
+    prevRawText: prevComparison.prevRawText,
+    previousVersionId: prevComparison.previousVersionId,
     revisionNotes: fetched.revisionNotes,
     model: args.model,
   });
@@ -745,6 +1165,7 @@ async function main() {
         `\`${fetched.source ?? "unknown"}\`${fetched.noticeId ? ` (notice_id: \`${fetched.noticeId}\`)` : ""}`,
       ],
       ["원문 링크", fetched.sourceUrl],
+      ["이전 버전 비교", prevComparisonSummary],
       [
         "사용 모델",
         `\`${llm.provider ?? "gemini"}\` / \`${llm.requestedModel}\` (응답: \`${llm.modelVersion ?? "unknown"}\`, \`${llm.tier}\` — ${llm.routingReason})`,
@@ -755,6 +1176,11 @@ async function main() {
       ...(reanalysisWarning ? [["주의", reanalysisWarning]] as Array<[string, string]> : []),
     ]),
   );
+  await emitIngestOutputs({
+    ingest_status: "ok",
+    alert_needed: "false",
+    alert_server: args.server,
+  });
 }
 
 // 직접 실행(tsx scripts/ingest.ts)일 때만 main을 실행합니다 (테스트 import 대응).
@@ -764,8 +1190,10 @@ const isDirectRun =
 
 if (isDirectRun) {
   main().catch(async (err) => {
-    const message = err instanceof Error ? err.message : String(err);
-    console.error("[ingest] 오류:", err);
+    const message = redactProxySecrets(
+      err instanceof Error ? err.message : String(err),
+    );
+    console.error("[ingest] 오류:", message);
     await appendStepSummary(
       formatSummaryTable([
         ["상태", "❌ 실패"],

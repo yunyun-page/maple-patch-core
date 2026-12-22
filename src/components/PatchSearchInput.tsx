@@ -32,7 +32,7 @@ export function PatchSearchInput({
 
   return (
     <div className="flex items-center gap-2">
-      <div className="relative w-full sm:w-64 lg:w-[290px]">
+      <div className="relative w-full sm:w-56 lg:w-[220px] xl:w-[260px]">
         <Search
           aria-hidden="true"
           className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]"
@@ -45,7 +45,7 @@ export function PatchSearchInput({
           onKeyDown={handleKeyDown}
           placeholder="제목·직업·스킬·보상 검색"
           aria-label="패치 항목 검색"
-          className="h-10 w-full rounded-lg border border-[var(--border-strong)]/70 bg-[var(--bg-surface)] pl-9 pr-9 text-sm ui-ink outline-none placeholder:text-[var(--ink-muted)] transition-colors focus:border-[var(--accent-vivid)] focus:shadow-[0_0_0_2px_var(--accent-glow)] [&::-webkit-search-cancel-button]:hidden"
+          className="h-9 w-full rounded-lg border border-[var(--border-strong)]/70 bg-[var(--bg-surface)] pl-9 pr-9 text-sm ui-ink outline-none placeholder:text-[var(--ink-muted)] transition-colors focus:border-[var(--accent-vivid)] focus:shadow-[0_0_0_2px_var(--accent-glow)] [&::-webkit-search-cancel-button]:hidden"
         />
         {hasQuery ? (
           <button

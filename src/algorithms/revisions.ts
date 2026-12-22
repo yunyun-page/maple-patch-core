@@ -439,52 +439,201 @@ export function doesDiffMatchItemTitle(
 
 const DIFF_BEST_MATCH_THRESHOLD = 4.0;
 
-export function scoreDiffToItem(
+export type DiffMatchableItem = Pick<PatchItem, "title"> &
+  Partial<Pick<PatchItem, "summary" | "details" | "categories">>;
+
+export interface PreparedDiffToken {
+  variants: readonly string[];
+  titleWeight: number;
+  bodyWeight: number;
+}
+
+export interface PreparedDiffEntry {
+  diff: DiffEntry;
+  tokens: readonly PreparedDiffToken[];
+  isCosmetic: boolean;
+  meta?: ResolvedDiffMeta;
+}
+
+export interface CreateDiffMatcherOptions {
+  fallbackYear?: string;
+  referenceDateIso?: string;
+  resolveMeta?: boolean;
+}
+
+export interface PreparedDiffMatcher {
+  readonly diffs: readonly PreparedDiffEntry[];
+  findMatch(item: DiffMatchableItem): DiffEntry | null;
+  findMatchEntry(item: DiffMatchableItem): PreparedDiffEntry | null;
+}
+
+interface NormalizedDiffMatchItem {
+  titleNorm: string;
+  bodyNorm: string;
+  hasCategories: boolean;
+  isCosmetic: boolean;
+}
+
+function prepareDiffEntry(
   diff: DiffEntry,
-  item: Pick<PatchItem, "title"> &
-    Partial<Pick<PatchItem, "summary" | "details" | "categories">>,
+  options?: CreateDiffMatcherOptions,
+): PreparedDiffEntry {
+  const rawTokens = extractSubjectTokens(diff.summary);
+  const tokens: PreparedDiffToken[] = rawTokens.map((tok) => {
+    const isLong = tok.length >= 4;
+    return {
+      variants: expandSearchSynonyms(tok),
+      titleWeight: isLong ? 4 : 2.5,
+      bodyWeight: isLong ? 2 : 1,
+    };
+  });
+
+  const isCosmetic =
+    COSMETIC_SIGNAL_RE.test(diff.summary) ||
+    diff.categories.includes("cosmetic");
+
+  const entry: PreparedDiffEntry = {
+    diff,
+    tokens,
+    isCosmetic,
+  };
+
+  if (options?.resolveMeta) {
+    entry.meta = resolveDiffMeta(
+      diff,
+      options.fallbackYear,
+      options.referenceDateIso,
+    );
+  }
+
+  return entry;
+}
+
+function normalizeItemForDiffMatch(
+  item: DiffMatchableItem,
+): NormalizedDiffMatchItem {
+  const titleNorm = normalizeCompact(item.title);
+  const rawBody =
+    item.details && item.details.length > 0
+      ? `${item.summary ?? ""} ${item.details.join(" ")}`
+      : (item.summary ?? "");
+  const bodyNorm = rawBody ? normalizeCompact(rawBody) : "";
+  const hasCategories = Boolean(item.categories && item.categories.length > 0);
+  const isCosmetic = hasCategories
+    ? item.categories!.includes("cosmetic")
+    : false;
+
+  return {
+    titleNorm,
+    bodyNorm,
+    hasCategories,
+    isCosmetic,
+  };
+}
+
+function scorePreparedDiffToNormalizedItem(
+  prepared: PreparedDiffEntry,
+  item: NormalizedDiffMatchItem,
 ): number {
-  const tokens = extractSubjectTokens(diff.summary);
+  const { tokens } = prepared;
   if (tokens.length === 0) return 0;
 
-  const titleNorm = normalizeCompact(item.title);
-  const bodyNorm = normalizeCompact(
-    [item.summary ?? "", ...(item.details ?? [])].join(" "),
-  );
-
+  const { titleNorm, bodyNorm } = item;
   let score = 0;
-  for (const tok of tokens) {
-    const variants = expandSearchSynonyms(tok);
-    if (variants.some((v) => titleNorm.includes(v))) {
-      score += tok.length >= 4 ? 4 : 2.5;
-    } else if (bodyNorm && variants.some((v) => bodyNorm.includes(v))) {
-      score += tok.length >= 4 ? 2 : 1;
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    const variants = tok.variants;
+    let matchedTitle = false;
+    for (let j = 0; j < variants.length; j++) {
+      if (titleNorm.includes(variants[j])) {
+        matchedTitle = true;
+        break;
+      }
+    }
+    if (matchedTitle) {
+      score += tok.titleWeight;
+    } else if (bodyNorm) {
+      for (let j = 0; j < variants.length; j++) {
+        if (bodyNorm.includes(variants[j])) {
+          score += tok.bodyWeight;
+          break;
+        }
+      }
     }
   }
 
-  if (item.categories && item.categories.length > 0) {
-    const diffIsCosmetic =
-      COSMETIC_SIGNAL_RE.test(diff.summary) ||
-      diff.categories.includes("cosmetic");
-    const itemIsCosmetic = item.categories.includes("cosmetic");
-    if (diffIsCosmetic !== itemIsCosmetic) {
-      score -= 3;
-    }
+  if (item.hasCategories && prepared.isCosmetic !== item.isCosmetic) {
+    score -= 3;
   }
 
   return score;
 }
 
+export function createDiffMatcher(
+  rootDiffs: readonly DiffEntry[],
+  options?: CreateDiffMatcherOptions,
+): PreparedDiffMatcher {
+  const preparedDiffs = rootDiffs.map((diff) =>
+    prepareDiffEntry(diff, options),
+  );
+  const hasScorableDiffs = preparedDiffs.some((d) => d.tokens.length > 0);
+
+  const findMatchEntry = (
+    item: DiffMatchableItem,
+  ): PreparedDiffEntry | null => {
+    if (!hasScorableDiffs) return null;
+
+    const normalizedItem = normalizeItemForDiffMatch(item);
+    let bestEntry: PreparedDiffEntry | null = null;
+    let bestScore = 0;
+
+    for (let i = 0; i < preparedDiffs.length; i++) {
+      const entry = preparedDiffs[i];
+      if (entry.tokens.length === 0) continue;
+      const score = scorePreparedDiffToNormalizedItem(entry, normalizedItem);
+      if (score >= DIFF_BEST_MATCH_THRESHOLD && score > bestScore) {
+        bestScore = score;
+        bestEntry = entry;
+      }
+    }
+
+    return bestEntry;
+  };
+
+  return {
+    diffs: preparedDiffs,
+    findMatchEntry,
+    findMatch: (item) => findMatchEntry(item)?.diff ?? null,
+  };
+}
+
+export function scoreDiffToItem(
+  diff: DiffEntry,
+  item: DiffMatchableItem,
+): number {
+  const prepared = prepareDiffEntry(diff);
+  if (prepared.tokens.length === 0) return 0;
+  return scorePreparedDiffToNormalizedItem(
+    prepared,
+    normalizeItemForDiffMatch(item),
+  );
+}
+
 export function findMatchingDiffForItem(
-  item: Pick<PatchItem, "title"> &
-    Partial<Pick<PatchItem, "summary" | "details" | "categories">>,
+  item: DiffMatchableItem,
   rootDiffs: DiffEntry[],
 ): DiffEntry | null {
+  if (rootDiffs.length === 0) return null;
+  const normalizedItem = normalizeItemForDiffMatch(item);
   let bestDiff: DiffEntry | null = null;
   let bestScore = 0;
 
   for (const diff of rootDiffs) {
-    const score = scoreDiffToItem(diff, item);
+    const score = scorePreparedDiffToNormalizedItem(
+      prepareDiffEntry(diff),
+      normalizedItem,
+    );
     if (score >= DIFF_BEST_MATCH_THRESHOLD && score > bestScore) {
       bestScore = score;
       bestDiff = diff;
@@ -500,6 +649,7 @@ export function resolveItemRevisionMap(
   const fallbackYear = patch.publishedAt.slice(0, 4);
   const referenceDate = patch.publishedAt;
   const map = new Map<string, ResolvedItemRevision>();
+  let diffMatcher: PreparedDiffMatcher | null = null;
 
   for (const item of patch.items) {
     const explicitDiffText = item.diff_from_prev?.trim();
@@ -518,14 +668,23 @@ export function resolveItemRevisionMap(
       continue;
     }
 
-    const matched = findMatchingDiffForItem(item, patch.diff_from_prev);
-    if (matched) {
-      const meta = resolveDiffMeta(matched, fallbackYear, referenceDate);
+    if (patch.diff_from_prev.length === 0) continue;
+
+    diffMatcher ??= createDiffMatcher(patch.diff_from_prev, {
+      fallbackYear,
+      referenceDateIso: referenceDate,
+      resolveMeta: true,
+    });
+    const matchedEntry = diffMatcher.findMatchEntry(item);
+    if (matchedEntry) {
+      const meta =
+        matchedEntry.meta ??
+        resolveDiffMeta(matchedEntry.diff, fallbackYear, referenceDate);
       map.set(item.id, {
         kind: item.changeType ?? meta.kind,
         dateIso: meta.dateIso,
         dateShort: meta.dateShort,
-        text: matched.summary,
+        text: matchedEntry.diff.summary,
       });
     }
   }

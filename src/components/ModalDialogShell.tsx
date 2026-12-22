@@ -5,13 +5,14 @@ import {
   useRef,
   useState,
 } from "react";
-import type { ReactNode, UIEvent } from "react";
+import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import {
   useModalDeckSwipe,
   type SwipeCommitAction,
 } from "@/hooks/useModalSwipe";
+import { AccessibleScrollPane } from "./AccessibleScrollPane";
 
 const CARD_GAP_PX = 16;
 const SLIDE_DURATION_MS = 280;
@@ -19,6 +20,55 @@ const CANCEL_DURATION_MS = 220;
 
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+export interface ModalScrollMetrics {
+  scrollHeight: number;
+  clientHeight: number;
+  scrollTop: number;
+}
+
+export interface ModalRingTarget {
+  style: Pick<CSSStyleDeclaration, "setProperty">;
+}
+
+export function scheduleModalScrollUpdate(
+  scrollRafRef: { current: number | null },
+  scrollRef: { current: ModalScrollMetrics | null },
+  ringRef: { current: ModalRingTarget | null },
+  requestFrame: (cb: FrameRequestCallback) => number = (cb) =>
+    window.requestAnimationFrame(cb),
+): void {
+  if (scrollRafRef.current !== null) return;
+  scrollRafRef.current = requestFrame(() => {
+    scrollRafRef.current = null;
+    const ring = ringRef.current;
+    const el = scrollRef.current;
+    if (!ring || !el) return;
+    const max = el.scrollHeight - el.clientHeight;
+    if (max <= 0) {
+      ring.style.setProperty("--scroll-ratio", "0");
+      return;
+    }
+    const ratio =
+      max - el.scrollTop <= 2
+        ? 1
+        : Math.min(1, Math.max(0, el.scrollTop / max));
+    ring.style.setProperty(
+      "--scroll-ratio",
+      String(ratio >= 1 ? 1.005 : ratio),
+    );
+  });
+}
+
+export function cancelModalScrollUpdate(
+  scrollRafRef: { current: number | null },
+  cancelFrame: (id: number) => void = (id) => window.cancelAnimationFrame(id),
+): void {
+  if (scrollRafRef.current !== null) {
+    cancelFrame(scrollRafRef.current);
+    scrollRafRef.current = null;
+  }
+}
 
 export interface ModalSlideData {
   key: string;
@@ -71,6 +121,7 @@ export function ModalDialogShell({
   const animTimerRef = useRef<number | null>(null);
   const cancelHideTimerRef = useRef<number | null>(null);
   const transitionCleanupRef = useRef<(() => void) | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
 
   // Modal history / focus management refs
   const closeBtnRef = useRef<HTMLButtonElement>(null);
@@ -260,6 +311,7 @@ export function ModalDialogShell({
   // Synchronously reset track position, adjacent slot visibility, scroll position, and progress ring before paint when slide commits
   useIsomorphicLayoutEffect(() => {
     clearPendingAnimation();
+    cancelModalScrollUpdate(scrollRafRef);
     isAnimatingRef.current = false;
     if (trackRef.current) {
       trackRef.current.style.transition = "none";
@@ -454,6 +506,7 @@ export function ModalDialogShell({
       window.removeEventListener("keydown", onKeyDown);
       backgroundEls.forEach((el) => el.removeAttribute("inert"));
       clearPendingAnimation();
+      cancelModalScrollUpdate(scrollRafRef);
       const last = lastFocusedRef.current;
       if (last && document.contains(last)) {
         try {
@@ -467,23 +520,8 @@ export function ModalDialogShell({
 
   if (!open || !currentSlide || typeof document === "undefined") return null;
 
-  const handleScroll = (e: UIEvent<HTMLDivElement>) => {
-    const ring = ringRef.current;
-    if (!ring) return;
-    const el = e.currentTarget;
-    const max = el.scrollHeight - el.clientHeight;
-    if (max <= 0) {
-      ring.style.setProperty("--scroll-ratio", "0");
-      return;
-    }
-    const ratio =
-      max - el.scrollTop <= 2
-        ? 1
-        : Math.min(1, Math.max(0, el.scrollTop / max));
-    ring.style.setProperty(
-      "--scroll-ratio",
-      String(ratio >= 1 ? 1.005 : ratio),
-    );
+  const handleScroll = () => {
+    scheduleModalScrollUpdate(scrollRafRef, scrollRef, ringRef);
   };
 
   const renderCard = (
@@ -539,17 +577,19 @@ export function ModalDialogShell({
             </div>
 
             {/* Scrollable Body */}
-            <div
+            <AccessibleScrollPane
               ref={isCurrent ? scrollRef : undefined}
+              active={isCurrent}
+              labelledBy={slide.labelledBy}
               onScroll={isCurrent ? handleScroll : undefined}
               className={`modal-scroll-hidden flex-1 min-h-0 ${
                 isCurrent
-                  ? "overflow-y-auto overscroll-contain touch-pan-y"
+                  ? "overflow-y-auto overscroll-contain touch-pan-y rounded-b-[15px]"
                   : "overflow-hidden"
               }`}
             >
               {slide.body}
-            </div>
+            </AccessibleScrollPane>
 
             {/* Brief swipe hint pill on initial open */}
             {isCurrent && hasNav && (
@@ -586,7 +626,7 @@ export function ModalDialogShell({
       onClick={(e) => {
         if (e.target === e.currentTarget) requestClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-[var(--bg-canvas)]/55 dark:bg-[#100b09]/78 backdrop-blur-sm px-3 sm:px-6 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:py-10"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-[var(--bg-canvas)]/55 dark:bg-black/78 backdrop-blur-sm px-3 sm:px-6 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:py-10"
     >
       {/* Fixed-height 3-slot Deck Stage (unclipped so adjacent cards glide across backdrop during transitions) */}
       <div

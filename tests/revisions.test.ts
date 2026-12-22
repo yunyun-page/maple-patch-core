@@ -1,15 +1,23 @@
-import { describe, expect, it } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { performance } from "node:perf_hooks";
+import { describe, expect, it, vi } from "vitest";
 import {
+  createDiffMatcher,
   extractLatestRevisionDate,
   extractRevisionDateIso,
   extractRevisionTimestampKey,
   findMatchingDiffForItem,
   inferRevisionKind,
+  resolveDiffMeta,
   resolveItemRevisionMap,
   resolvePatchUpdatedAt,
+  scoreDiffToItem,
 } from "@/algorithms/revisions";
+import * as searchModule from "@/algorithms/search";
 import { revisionKindLabel, revisionToneClass } from "@/lib/labels";
-import type { PatchSummary } from "@/lib/schema";
+import type { DiffEntry, PatchSummary } from "@/lib/schema";
+import { validateAndNormalizePatch } from "@/pipeline/validator";
 
 const SAMPLE_PATCH: PatchSummary = {
   id: "1.2.421-live",
@@ -205,5 +213,198 @@ describe("revisions helper", () => {
     };
     expect(findMatchingDiffForItem(cosmeticItem, [eventDiff])).toBeNull();
     expect(findMatchingDiffForItem(eventItem, [eventDiff])).toEqual(eventDiff);
+  });
+
+  it("produces exact output parity between prepared matcher and pairwise scoreDiffToItem across real patch fixtures", () => {
+    const patchFiles = [
+      "1.2.209-test.json",
+      "1.2.421-live.json",
+      "1.2.422-live.json",
+    ];
+    const patchesDir = path.resolve(process.cwd(), "data/patches");
+
+    const pairwiseFindMatch = (
+      item: PatchSummary["items"][number],
+      diffs: DiffEntry[],
+    ): DiffEntry | null => {
+      let bestDiff: DiffEntry | null = null;
+      let bestScore = 0;
+      for (const diff of diffs) {
+        const score = scoreDiffToItem(diff, item);
+        if (score >= 4.0 && score > bestScore) {
+          bestScore = score;
+          bestDiff = diff;
+        }
+      }
+      return bestDiff;
+    };
+
+    for (const file of patchFiles) {
+      const patch = JSON.parse(
+        fs.readFileSync(path.join(patchesDir, file), "utf8"),
+      ) as PatchSummary;
+      const matcher = createDiffMatcher(patch.diff_from_prev, {
+        fallbackYear: patch.publishedAt.slice(0, 4),
+        referenceDateIso: patch.publishedAt,
+        resolveMeta: true,
+      });
+
+      for (const item of patch.items) {
+        const expected = pairwiseFindMatch(item, patch.diff_from_prev);
+        expect(matcher.findMatch(item)).toBe(expected);
+        expect(findMatchingDiffForItem(item, patch.diff_from_prev)).toBe(
+          expected,
+        );
+      }
+
+      // Also verify full resolveItemRevisionMap parity when all items are unlinked
+      const unlinkedPatch: PatchSummary = {
+        ...patch,
+        items: patch.items.map((item) => ({ ...item, diff_from_prev: null })),
+      };
+      const resolvedMap = resolveItemRevisionMap(unlinkedPatch);
+      const fallbackYear = unlinkedPatch.publishedAt.slice(0, 4);
+
+      for (const item of unlinkedPatch.items) {
+        const expectedDiff = pairwiseFindMatch(
+          item,
+          unlinkedPatch.diff_from_prev,
+        );
+        if (!expectedDiff) {
+          expect(resolvedMap.has(item.id)).toBe(false);
+          continue;
+        }
+        const meta = resolveDiffMeta(
+          expectedDiff,
+          fallbackYear,
+          unlinkedPatch.publishedAt,
+        );
+        expect(resolvedMap.get(item.id)).toEqual({
+          kind: item.changeType ?? meta.kind,
+          dateIso: meta.dateIso,
+          dateShort: meta.dateShort,
+          text: expectedDiff.summary,
+        });
+      }
+    }
+
+    // Verify first-max tie-breaking order and zero-token diff handling
+    const tiedDiffs: DiffEntry[] = [
+      {
+        categories: ["event_routine"],
+        summary: "12/3(목) 이벤트 내용 수정",
+        detail: "토큰 없음",
+        severity: "minor",
+      },
+      {
+        categories: ["event_routine"],
+        summary: "12/3(목) 손자국메달 첫 번째 수정",
+        detail: "첫 번째",
+        severity: "minor",
+      },
+      {
+        categories: ["event_routine"],
+        summary: "12/4(금) 손자국메달 두 번째 수정",
+        detail: "두 번째",
+        severity: "minor",
+      },
+    ];
+    const tieMatcher = createDiffMatcher(tiedDiffs);
+    expect(tieMatcher.findMatch(SAMPLE_PATCH.items[0])).toBe(tiedDiffs[1]);
+  });
+
+  it("precomputes diff token synonyms once per diff in resolveItemRevisionMap and validateAndNormalizePatch", () => {
+    const spy = vi.spyOn(searchModule, "expandSearchSynonyms");
+    try {
+      const oneItemPatch: PatchSummary = {
+        ...SAMPLE_PATCH,
+        items: [SAMPLE_PATCH.items[0]],
+      };
+      const manyItemsPatch: PatchSummary = {
+        ...SAMPLE_PATCH,
+        items: Array.from({ length: 25 }, (_, i) => ({
+          ...SAMPLE_PATCH.items[i % SAMPLE_PATCH.items.length],
+          id: `item-${i}`,
+          diff_from_prev: null,
+        })),
+      };
+
+      spy.mockClear();
+      resolveItemRevisionMap(oneItemPatch);
+      const callsForOneItem = spy.mock.calls.length;
+      expect(callsForOneItem).toBeGreaterThan(0);
+
+      spy.mockClear();
+      resolveItemRevisionMap(manyItemsPatch);
+      const callsForManyItems = spy.mock.calls.length;
+      expect(callsForManyItems).toBe(callsForOneItem);
+
+      spy.mockClear();
+      validateAndNormalizePatch(manyItemsPatch);
+      const callsInValidator = spy.mock.calls.length;
+      expect(callsInValidator).toBe(callsForOneItem);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("meets the 200-item and 30-diff performance target (>70% faster than 111.17ms baseline)", () => {
+    const base = JSON.parse(
+      fs.readFileSync(
+        path.resolve(process.cwd(), "data/patches/1.2.209-test.json"),
+        "utf8",
+      ),
+    ) as PatchSummary;
+
+    const items = Array.from({ length: 200 }, (_, i) => {
+      const src = base.items[i % base.items.length];
+      return { ...src, id: `bench-item-${i}`, diff_from_prev: null };
+    });
+    const diffs = Array.from({ length: 30 }, (_, i) => {
+      const src = base.diff_from_prev[i % base.diff_from_prev.length];
+      return { ...src, summary: `${src.summary} #${i}` };
+    });
+    const bigPatch: PatchSummary = {
+      ...base,
+      items,
+      diff_from_prev: diffs,
+    };
+
+    // Warmup
+    resolveItemRevisionMap(bigPatch);
+
+    const runs = 5;
+    const durations: number[] = [];
+    for (let i = 0; i < runs; i++) {
+      const start = performance.now();
+      const map = resolveItemRevisionMap(bigPatch);
+      durations.push(performance.now() - start);
+      expect(map.size).toBeGreaterThan(0);
+    }
+
+    durations.sort((a, b) => a - b);
+    const medianMs = durations[Math.floor(runs / 2)];
+    const baselineMs = 111.17;
+    const maxAllowedMs = baselineMs * 0.3; // >= 70% reduction
+
+    expect(medianMs).toBeLessThan(maxAllowedMs);
+  });
+
+  it("handles Object.prototype property names in diff_from_prev summaries safely", () => {
+    const patchWithProtoSummaries: PatchSummary = {
+      ...SAMPLE_PATCH,
+      diff_from_prev: [
+        {
+          categories: ["bugfix_impact"],
+          summary: "12/3(목) constructor __proto__ toString hasOwnProperty 오류 수정",
+          detail: "prototype 관련 내부 예외 처리",
+          severity: "minor",
+        },
+      ],
+    };
+
+    expect(() => resolveItemRevisionMap(patchWithProtoSummaries)).not.toThrow();
+    const map = resolveItemRevisionMap(patchWithProtoSummaries);
+    expect(map.size).toBe(0);
   });
 });

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  JOB_ALIASES,
   buildSearchIndex,
   decomposeChoseong,
+  expandSearchSynonyms,
   normalizeSearchText,
   searchItems,
   tokenizeSearchQuery,
@@ -250,5 +252,52 @@ describe("searchItems", () => {
     const msIds = searchItems(sample, "ㅁㅅ", sampleIndex).map((i) => i.id);
     expect(msIds[0]).toBe("meso");
     expect(msIds).not.toContain("xaudio");
+  });
+
+  it("handles Object.prototype property names safely without throwing", () => {
+    const protoTokens = [
+      "constructor",
+      "__proto__",
+      "toString",
+      "hasOwnProperty",
+      "prototype",
+      "Constructor",
+      "ToString",
+    ];
+
+    for (const token of protoTokens) {
+      expect(expandSearchSynonyms(token)).toEqual([normalizeSearchText(token)]);
+      expect(searchItems(items, token, index)).toEqual([]);
+      // Multi-token AND query mixing a prototype property name with a valid term
+      expect(searchItems(items, `카링 ${token}`, index)).toEqual([]);
+    }
+
+    // Literal substring matching still works when an item actually contains the term
+    const literalItems = [
+      makeItem({
+        id: "literal",
+        title: "Constructor 패턴 안내",
+        summary: "toString 및 hasOwnProperty 예시",
+      }),
+    ];
+    const literalIndex = buildSearchIndex(makePatch(literalItems), new Map());
+    expect(searchItems(literalItems, "constructor", literalIndex).map((i) => i.id)).toEqual([
+      "literal",
+    ]);
+    expect(searchItems(literalItems, "toString", literalIndex).map((i) => i.id)).toEqual([
+      "literal",
+    ]);
+    expect(searchItems(literalItems, "hasOwnProperty", literalIndex).map((i) => i.id)).toEqual([
+      "literal",
+    ]);
+  });
+
+  it("exposes JOB_ALIASES as a null-prototype dictionary", () => {
+    expect(Object.getPrototypeOf(JOB_ALIASES)).toBeNull();
+    expect(JOB_ALIASES["constructor"]).toBeUndefined();
+    expect(JOB_ALIASES["__proto__"]).toBeUndefined();
+    expect(JOB_ALIASES["toString"]).toBeUndefined();
+    expect(JOB_ALIASES["hasOwnProperty"]).toBeUndefined();
+    expect(JOB_ALIASES["보마"]).toBe("보우마스터");
   });
 });
