@@ -892,6 +892,38 @@ async function reportPausedLiveSync(params: {
 }
 
 /**
+ * 기존 메타(`data/raw/<version>-<server>.meta.json`)에 저장된 동일 버전 `sourceNotices`를 불러와
+ * 목록 1페이지/위젯에서 밀려난 분리 공지가 누락되지 않도록 보존합니다.
+ */
+async function loadPreservedSourceNotices(
+  rawDir: string,
+  version: string,
+  server: "live" | "test",
+): Promise<Array<{ title: string; url: string }>> {
+  const prevMetaRaw = await readIfExists(
+    path.join(rawDir, `${version}-${server}.meta.json`),
+  );
+  if (!prevMetaRaw) return [];
+  try {
+    const parsed = JSON.parse(prevMetaRaw) as {
+      sourceNotices?: unknown;
+    };
+    if (!Array.isArray(parsed.sourceNotices)) return [];
+    return parsed.sourceNotices.filter(
+      (item): item is { title: string; url: string } =>
+        Boolean(
+          item &&
+            typeof item === "object" &&
+            typeof (item as { title?: unknown }).title === "string" &&
+            typeof (item as { url?: unknown }).url === "string",
+        ),
+    );
+  } catch {
+    return [];
+  }
+}
+
+/**
  * 수집 계층만 서버(본섭 API / 테섭 크롤링 / 로컬 파일)별로 분기하고,
  * 이후 본문·해시·Diff·분석·회귀 가드·저장 로직은 본섭/테섭 동일하게 처리합니다.
  */
@@ -907,22 +939,8 @@ async function fetchNoticeForServer(
   if (args.server === "test") {
     return args.latest
       ? fetchLatestTestworldNotice(fetchImpl, {
-          loadPreservedNotices: async (detectedVersion) => {
-            const prevMetaRaw = await readIfExists(
-              path.join(rawDir, `${detectedVersion}-test.meta.json`),
-            );
-            if (!prevMetaRaw) return [];
-            try {
-              const parsed = JSON.parse(prevMetaRaw) as {
-                sourceNotices?: Array<{ title: string; url: string }>;
-              };
-              return Array.isArray(parsed.sourceNotices)
-                ? parsed.sourceNotices
-                : [];
-            } catch {
-              return [];
-            }
-          },
+          loadPreservedNotices: (detectedVersion) =>
+            loadPreservedSourceNotices(rawDir, detectedVersion, "test"),
         })
       : fetchPatchNotice(args.url!, fetchImpl);
   }
@@ -933,6 +951,8 @@ async function fetchNoticeForServer(
     preferCrawl: args.crawl,
     apiKey: options?.apiKey,
     fetchImpl,
+    loadPreservedNotices: (detectedVersion) =>
+      loadPreservedSourceNotices(rawDir, detectedVersion, "live"),
   });
 }
 
@@ -1017,6 +1037,8 @@ export async function acquireNoticeForIngest(params: {
     const fetched = await fetchLiveNoticeDetails(candidate, {
       apiKey,
       fetchImpl,
+      loadPreservedNotices: (detectedVersion) =>
+        loadPreservedSourceNotices(rawDir, detectedVersion, "live"),
     });
     return { paused: false, fetched };
   }
