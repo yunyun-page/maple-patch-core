@@ -10,6 +10,16 @@ import {
 } from "react";
 import { LG_MEDIA_QUERY, useMediaQuery } from "@/hooks/useMediaQuery";
 import { aggregatePatchPersonaImpacts } from "@/algorithms/personaImpact";
+import {
+  IMPACT_ORDER,
+  PERSONA_GROUP_ORDER,
+  computePersonaImpactFacets,
+  filterByPersonaImpact,
+  hasPersonaOrImpactFilter,
+  splitJobLabels,
+  type ImpactPolarity,
+  type PersonaImpactFilter,
+} from "@/algorithms/personaFilter";
 import { rankPatchItems } from "@/algorithms/ranking";
 import {
   buildSearchIndex,
@@ -43,7 +53,11 @@ import {
   saveFeedViewState,
 } from "@/lib/viewStateRestore";
 import { syncRailStickyOffset } from "@/lib/railStickyOffset";
-import type { PatchIndexEntry, PatchSummary } from "@/lib/schema";
+import type {
+  PatchIndexEntry,
+  PatchSummary,
+  PersonaGroup,
+} from "@/lib/schema";
 import { closeHeaderMenus } from "@/scripts/headerMenus";
 import { AccessibleScrollPane } from "./AccessibleScrollPane";
 import { AxiosStoryItem } from "./AxiosStoryItem";
@@ -53,6 +67,7 @@ import {
 } from "./CategoryFilterStrip";
 import { PatchOverviewCard } from "./PatchOverviewCard";
 import { PatchSearchInput } from "./PatchSearchInput";
+import { PersonaImpactFilterStrip } from "./PersonaImpactFilterStrip";
 import type { ModalSlideData } from "./ModalDialogShell";
 import { RailScrollSlider } from "./RailScrollSlider";
 
@@ -158,6 +173,14 @@ export function AxiosPatchFeed({
     [query],
   );
   const [searchActivated, setSearchActivated] = useState(false);
+  const [personaGroup, setPersonaGroup] = useState<PersonaGroup | null>(null);
+  const [job, setJob] = useState<string | null>(null);
+  const [impact, setImpact] = useState<ImpactPolarity | null>(null);
+  const personaImpactFilter = useMemo<PersonaImpactFilter>(
+    () => ({ personaGroup, job, impact }),
+    [personaGroup, job, impact],
+  );
+  const hasSecondaryFilter = hasPersonaOrImpactFilter(personaImpactFilter);
   const [expandedItemId, setExpandedItemId] = useState<string | null>(null);
   const [overviewOpen, setOverviewOpen] = useState(false);
   const [hasOpenedMobileModal, setHasOpenedMobileModal] = useState(false);
@@ -195,6 +218,9 @@ export function AxiosPatchFeed({
     overviewOpen,
     category,
     query,
+    personaGroup,
+    job,
+    impact,
   });
   viewStateRef.current = {
     patchId: patch.id,
@@ -202,6 +228,9 @@ export function AxiosPatchFeed({
     overviewOpen,
     category,
     query,
+    personaGroup,
+    job,
+    impact,
   };
 
   const ensureFullPatch = useCallback(async () => {
@@ -379,10 +408,25 @@ export function AxiosPatchFeed({
     [filterByCategory, sortedAll, category],
   );
 
-  const visibleItems = useMemo(() => {
+  const searchedItems = useMemo(() => {
     if (!hasQuery || !searchIndex) return filtered;
     return searchItems(filtered, query, searchIndex);
   }, [filtered, query, hasQuery, searchIndex]);
+
+  const visibleItems = useMemo(
+    () => filterByPersonaImpact(searchedItems, personaImpactFilter),
+    [searchedItems, personaImpactFilter],
+  );
+
+  const personaFacets = useMemo(
+    () =>
+      computePersonaImpactFacets(
+        sortedAll,
+        searchedItems,
+        personaImpactFilter,
+      ),
+    [sortedAll, searchedItems, personaImpactFilter],
+  );
 
   const slides = useMemo<FeedSlide[]>(() => {
     const itemSlides: FeedSlide[] = visibleItems.map((item) => ({
@@ -390,12 +434,12 @@ export function AxiosPatchFeed({
       id: item.id,
     }));
     // Overview slide is part of the unfiltered "all" view only; while a
-    // search is active the deck/list contains result items exclusively.
-    if (category === "all" && !hasQuery) {
+    // search or persona/impact filter is active the deck/list contains result items exclusively.
+    if (category === "all" && !hasQuery && !hasSecondaryFilter) {
       return [{ type: "overview" }, ...itemSlides];
     }
     return itemSlides;
-  }, [category, visibleItems, hasQuery]);
+  }, [category, visibleItems, hasQuery, hasSecondaryFilter]);
 
   const currentSlideIndex = useMemo(() => {
     if (overviewOpen) {
@@ -526,6 +570,27 @@ export function AxiosPatchFeed({
     [isDesktopDetailOpen, overviewOpen, expandedItemId],
   );
 
+  const computeVisibleItems = useCallback(
+    (
+      nextCategory: CategoryFilter,
+      nextQuery: string,
+      nextFilter: PersonaImpactFilter,
+    ) => {
+      const byCat = filterByCategory(nextCategory, sortedAll);
+      const searched =
+        tokenizeSearchQuery(nextQuery).length > 0
+          ? searchItems(
+              byCat,
+              nextQuery,
+              searchIndex ??
+                buildSearchIndex(summaryToSearchablePatch(patch), new Map()),
+            )
+          : byCat;
+      return filterByPersonaImpact(searched, nextFilter);
+    },
+    [filterByCategory, sortedAll, searchIndex, patch],
+  );
+
   const handleCategoryChange = useCallback(
     (next: CategoryFilter) => {
       setCategory(next);
@@ -534,19 +599,16 @@ export function AxiosPatchFeed({
       // Idle (nothing selected) or mobile: category change only, as before.
       if (!isDesktopDetailOpen) return;
 
-      const byCat = filterByCategory(next, sortedAll);
       reconcileDesktopSelection(
-        hasQuery && searchIndex ? searchItems(byCat, query, searchIndex) : byCat,
+        computeVisibleItems(next, query, personaImpactFilter),
       );
     },
     [
       isDesktopDetailOpen,
       reconcileDesktopSelection,
-      filterByCategory,
-      sortedAll,
+      computeVisibleItems,
       query,
-      hasQuery,
-      searchIndex,
+      personaImpactFilter,
     ],
   );
 
@@ -562,31 +624,123 @@ export function AxiosPatchFeed({
       // Idle (nothing selected) or mobile: query change only, as before.
       if (!isDesktopDetailOpen) return;
 
-      const byCat = filterByCategory(category, sortedAll);
-      if (!nextHasQuery) {
-        reconcileDesktopSelection(byCat);
-        return;
-      }
-      const activeIndex =
-        searchIndex ??
-        (fullPatch && fullRevisionMap
-          ? buildSearchIndex(fullPatch, fullRevisionMap)
-          : buildSearchIndex(summaryToSearchablePatch(patch), new Map()));
-      reconcileDesktopSelection(searchItems(byCat, nextQuery, activeIndex));
+      reconcileDesktopSelection(
+        computeVisibleItems(category, nextQuery, personaImpactFilter),
+      );
     },
     [
       activateSearch,
       isDesktopDetailOpen,
       category,
-      sortedAll,
-      filterByCategory,
-      searchIndex,
-      fullPatch,
-      fullRevisionMap,
-      patch,
+      computeVisibleItems,
+      personaImpactFilter,
       reconcileDesktopSelection,
     ],
   );
+
+  const handleToggleImpact = useCallback(
+    (nextImpact: ImpactPolarity) => {
+      const updatedImpact: ImpactPolarity | null =
+        impact === nextImpact ? null : nextImpact;
+      setImpact(updatedImpact);
+
+      if (!isDesktopDetailOpen) return;
+
+      reconcileDesktopSelection(
+        computeVisibleItems(category, query, {
+          personaGroup,
+          job,
+          impact: updatedImpact,
+        }),
+      );
+    },
+    [
+      impact,
+      isDesktopDetailOpen,
+      reconcileDesktopSelection,
+      computeVisibleItems,
+      category,
+      query,
+      personaGroup,
+      job,
+    ],
+  );
+
+  const handleTogglePersonaGroup = useCallback(
+    (nextGroup: PersonaGroup) => {
+      const updatedGroup: PersonaGroup | null =
+        personaGroup === nextGroup ? null : nextGroup;
+      setPersonaGroup(updatedGroup);
+      setJob(null);
+
+      if (!isDesktopDetailOpen) return;
+
+      reconcileDesktopSelection(
+        computeVisibleItems(category, query, {
+          personaGroup: updatedGroup,
+          job: null,
+          impact,
+        }),
+      );
+    },
+    [
+      personaGroup,
+      isDesktopDetailOpen,
+      computeVisibleItems,
+      category,
+      query,
+      impact,
+      reconcileDesktopSelection,
+    ],
+  );
+
+  const handleJobChange = useCallback(
+    (nextJob: string | null) => {
+      const updatedGroup: PersonaGroup | null = nextJob ? "job_specific" : null;
+      setJob(nextJob);
+      setPersonaGroup(updatedGroup);
+
+      if (!isDesktopDetailOpen) return;
+
+      reconcileDesktopSelection(
+        computeVisibleItems(category, query, {
+          personaGroup: updatedGroup,
+          job: nextJob,
+          impact,
+        }),
+      );
+    },
+    [
+      isDesktopDetailOpen,
+      reconcileDesktopSelection,
+      computeVisibleItems,
+      category,
+      query,
+      impact,
+    ],
+  );
+
+  const handleResetSecondaryFilters = useCallback(() => {
+    setPersonaGroup(null);
+    setJob(null);
+    setImpact(null);
+
+    if (!isDesktopDetailOpen) return;
+
+    reconcileDesktopSelection(
+      computeVisibleItems(category, query, {
+        personaGroup: null,
+        job: null,
+        impact: null,
+      }),
+    );
+  }, [
+    isDesktopDetailOpen,
+    reconcileDesktopSelection,
+    computeVisibleItems,
+    category,
+    query,
+  ]);
 
   const handleOpenItem = useCallback((itemId: string) => {
     setOverviewOpen(false);
@@ -806,21 +960,60 @@ export function AxiosPatchFeed({
 
   // 마운트 후 초기 상태 복원 (우선순위: 강제 리로드 스냅샷 > URL 쿼리 > localStorage 기본값 > 전체)
   useEffect(() => {
+    const savedSnapshot = consumeFeedViewState(patch.id);
+    const patchGroups = new Set<PersonaGroup>();
+    const patchImpacts = new Set<ImpactPolarity>();
+    const patchJobs = new Set<string>();
+    for (const item of sortedAll) {
+      for (const pi of item.persona_impacts ?? []) {
+        patchGroups.add(pi.group);
+        patchImpacts.add(pi.impact);
+        if (pi.group === "job_specific") {
+          for (const label of splitJobLabels(pi.job)) patchJobs.add(label);
+        }
+      }
+    }
+    const restoredJob: string | null =
+      typeof savedSnapshot?.job === "string" && patchJobs.has(savedSnapshot.job)
+        ? savedSnapshot.job
+        : null;
+    const restoredGroup: PersonaGroup | null = restoredJob
+      ? "job_specific"
+      : typeof savedSnapshot?.personaGroup === "string" &&
+          (PERSONA_GROUP_ORDER as readonly string[]).includes(
+            savedSnapshot.personaGroup,
+          ) &&
+          patchGroups.has(savedSnapshot.personaGroup as PersonaGroup)
+        ? (savedSnapshot.personaGroup as PersonaGroup)
+        : null;
+    const restoredImpact: ImpactPolarity | null =
+      typeof savedSnapshot?.impact === "string" &&
+      (IMPACT_ORDER as readonly string[]).includes(savedSnapshot.impact) &&
+      patchImpacts.has(savedSnapshot.impact as ImpactPolarity)
+        ? (savedSnapshot.impact as ImpactPolarity)
+        : null;
+    const restoredFilter: PersonaImpactFilter = {
+      personaGroup: restoredGroup,
+      job: restoredJob,
+      impact: restoredImpact,
+    };
+
     const resolved = resolveInitialFeedState({
-      savedSnapshot: consumeFeedViewState(patch.id),
+      savedSnapshot,
       search: window.location.search,
       storedDefaultCategory: getSavedDefaultCategory(),
       categoryCounts,
       hasItem: (itemId) => itemMap.has(itemId),
       itemSurvivesFilter: (itemId, cat, q) => {
         const byCat = filterByCategory(cat, sortedAll);
+        const byPersona = filterByPersonaImpact(byCat, restoredFilter);
         if (tokenizeSearchQuery(q).length === 0) {
-          return byCat.some((item) => item.id === itemId);
+          return byPersona.some((item) => item.id === itemId);
         }
         const indexForFilter =
           searchIndex ??
           buildSearchIndex(summaryToSearchablePatch(patch), new Map());
-        return searchItems(byCat, q, indexForFilter).some(
+        return searchItems(byPersona, q, indexForFilter).some(
           (item) => item.id === itemId,
         );
       },
@@ -828,6 +1021,9 @@ export function AxiosPatchFeed({
 
     setCategory(resolved.category);
     setQuery(resolved.query);
+    setPersonaGroup(restoredGroup);
+    setJob(restoredJob);
+    setImpact(restoredImpact);
     setOverviewOpen(resolved.overviewOpen);
     setExpandedItemId(resolved.expandedItemId);
     if (resolved.detailScrollTop > 0) {
@@ -1142,6 +1338,15 @@ export function AxiosPatchFeed({
               </button>
             </div>
           </div>
+          <PersonaImpactFilterStrip
+            filter={personaImpactFilter}
+            facets={personaFacets}
+            compact={showSplitPane}
+            onToggleImpact={handleToggleImpact}
+            onTogglePersonaGroup={handleTogglePersonaGroup}
+            onJobChange={handleJobChange}
+            onResetFilters={handleResetSecondaryFilters}
+          />
         </div>
       </section>
 
@@ -1332,6 +1537,17 @@ export function AxiosPatchFeed({
                       className="footer-ghost-btn mt-1 text-sm font-medium text-[var(--accent)]"
                     >
                       검색어 지우기
+                    </button>
+                  </>
+                ) : hasSecondaryFilter ? (
+                  <>
+                    <p>선택한 대상·영향 필터에 해당하는 패치 항목이 없습니다.</p>
+                    <button
+                      type="button"
+                      onClick={handleResetSecondaryFilters}
+                      className="footer-ghost-btn mt-1 text-sm font-medium text-[var(--accent)]"
+                    >
+                      필터 초기화
                     </button>
                   </>
                 ) : (
