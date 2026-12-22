@@ -348,6 +348,17 @@
   color: var(--accent);
 }
 
+.obs-trigger-count {
+  color: var(--ink-muted);
+  transition: color 0.18s;
+}
+
+.obs-trigger-btn:focus-visible .obs-trigger-count,
+.obs-trigger-btn[aria-expanded="true"] .obs-trigger-count,
+.obs-trigger-btn[data-active="true"] .obs-trigger-count {
+  color: var(--ink-secondary);
+}
+
 .obs-trigger-indicator {
   opacity: 0;
   background: linear-gradient(90deg, var(--accent-vivid), var(--accent));
@@ -377,6 +388,10 @@
 
   .obs-trigger-btn[data-active="true"]:hover {
     color: var(--accent);
+  }
+
+  .obs-trigger-btn:hover .obs-trigger-count {
+    color: var(--ink-secondary);
   }
 
   .obs-trigger-btn:hover .obs-trigger-indicator {

@@ -39,7 +39,7 @@ export function CategoryFilterStrip({
           >
             <span className="inline-flex items-baseline gap-1 leading-none">
               <span>{c.label}</span>
-              <span className="text-[11px] font-medium tabular-nums opacity-80">
+              <span className="obs-trigger-count text-[11px] font-medium tabular-nums">
                 {counts[c.id] ?? 0}
               </span>
             </span>
@@ -59,7 +59,7 @@ export function CategoryFilterStrip({
         >
           <span className="inline-flex items-baseline gap-1 leading-none">
             <span>사후 수정</span>
-            <span className="text-[11px] font-medium tabular-nums opacity-80">
+            <span className="obs-trigger-count text-[11px] font-medium tabular-nums">
               {revisedCount}
             </span>
           </span>
