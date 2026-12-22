@@ -18,6 +18,7 @@ import {
   consumeFeedViewState,
   saveFeedViewState,
 } from "@/lib/viewStateRestore";
+import { syncRailStickyOffset } from "@/lib/railStickyOffset";
 import type { PatchIndexEntry, PatchSummary } from "@/lib/schema";
 import { closeHeaderMenus } from "@/scripts/headerMenus";
 import { AccessibleScrollPane } from "./AccessibleScrollPane";
@@ -527,6 +528,16 @@ export function AxiosPatchFeed({
       syncDetailMetrics();
     }
   }, [isDesktopDetailOpen, currentSlide?.key, syncDetailMetrics]);
+
+  // Desktop inline pane: sync #detail-rail-list scroll-padding-top to the sticky
+  // active row height so keyboard focus never lands obscured beneath it (WCAG 2.4.11 / C43).
+  useEffect(() => {
+    const activeEl =
+      isDesktopDetailOpen && !overviewOpen && expandedItemId
+        ? (slimRefs.current.get(expandedItemId) ?? null)
+        : null;
+    return syncRailStickyOffset(railScrollRef.current, activeEl);
+  }, [isDesktopDetailOpen, overviewOpen, expandedItemId, currentSlideIndex]);
 
   // Desktop inline pane: keep the active slim row visible in the side list.
   useEffect(() => {
