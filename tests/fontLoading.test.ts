@@ -23,7 +23,10 @@ describe("Pretendard font loading (layout source + theme-init)", () => {
     const headMatch = layoutSource.match(/<head>([\s\S]*?)<\/head>/);
     expect(headMatch, "BaseLayout.astro must contain a <head> block").not.toBeNull();
 
-    const $ = cheerio.load(headMatch![1]);
+    // Astro 템플릿의 자기완결형 <script ... /> 표현식은 parse5가 이후 마크업을
+    // script 내용으로 삼키므로 제거한 뒤 파싱합니다.
+    const headMarkup = headMatch![1].replace(/<script\b[^>]*\/>/g, "");
+    const $ = cheerio.load(headMarkup);
 
     const preconnect = $(`link[rel="preconnect"][href="${PRETENDARD_ORIGIN}"]`);
     expect(preconnect.length, "missing cdn.jsdelivr.net preconnect").toBe(1);
