@@ -98,35 +98,28 @@ export interface SlimPersonaBadgeSummary<
   orderedImpacts: T[];
 }
 
+export interface PersonaBadgeSelection<
+  T extends PersonaBadgeInput = PersonaImpact,
+> {
+  visible: T[];
+  extraCount: number;
+  hiddenHasNerf: boolean;
+  hiddenHasMixed: boolean;
+  overflowToneClass: string;
+  summaryText: string;
+  orderedImpacts: T[];
+}
+
 /** 페르소나 영향 1건을 `[영향] 대상` 형식의 평문 배지 문자열로 변환합니다. */
 export function formatPersonaBadgeText(pi: PersonaBadgeInput): string {
   return `[${IMPACT_LABEL[pi.impact].label}] ${personaWhoLabel(pi)}`;
 }
 
-/**
- * 슬림 레일 카드용 페르소나 배지를 선택합니다.
- * 심각도 순(nerf > mixed > buff > neutral)으로 정렬하되 동률은 원본 순서를 유지합니다.
- * preferredGroup이 주어지면 해당 그룹을 우선 배치합니다.
- */
-export function selectSlimPersonaBadge<
-  T extends PersonaBadgeInput = PersonaImpact,
->(
+function orderPersonaImpacts<T extends PersonaBadgeInput>(
   impacts: readonly T[],
   preferredGroup?: PersonaGroup | null,
-): SlimPersonaBadgeSummary<T> {
-  if (impacts.length === 0) {
-    return {
-      primary: null,
-      extraCount: 0,
-      hiddenHasNerf: false,
-      hiddenHasMixed: false,
-      overflowToneClass: IMPACT_LABEL.neutral.toneClass,
-      summaryText: "",
-      orderedImpacts: [],
-    };
-  }
-
-  const orderedImpacts = impacts
+): T[] {
+  return impacts
     .map((impact, index) => ({ impact, index }))
     .sort((a, b) => {
       if (preferredGroup) {
@@ -141,9 +134,33 @@ export function selectSlimPersonaBadge<
       return a.index - b.index;
     })
     .map((entry) => entry.impact);
+}
 
-  const primary = orderedImpacts[0];
-  const hidden = orderedImpacts.slice(1);
+/**
+ * 최대 maxVisible개의 페르소나 배지와 +N 오버플로우 톤을 선택합니다.
+ * 심각도 순(nerf > mixed > buff > neutral)으로 정렬하되 동률은 원본 순서를 유지합니다.
+ */
+export function selectPersonaBadges<T extends PersonaBadgeInput = PersonaImpact>(
+  impacts: readonly T[],
+  maxVisible = 2,
+  preferredGroup?: PersonaGroup | null,
+): PersonaBadgeSelection<T> {
+  if (impacts.length === 0) {
+    return {
+      visible: [],
+      extraCount: 0,
+      hiddenHasNerf: false,
+      hiddenHasMixed: false,
+      overflowToneClass: IMPACT_LABEL.neutral.toneClass,
+      summaryText: "",
+      orderedImpacts: [],
+    };
+  }
+
+  const limit = Math.max(0, maxVisible);
+  const orderedImpacts = orderPersonaImpacts(impacts, preferredGroup);
+  const visible = orderedImpacts.slice(0, limit);
+  const hidden = orderedImpacts.slice(limit);
   const hiddenHasNerf = hidden.some((pi) => pi.impact === "nerf");
   const hiddenHasMixed = hidden.some((pi) => pi.impact === "mixed");
   const overflowToneClass = hiddenHasNerf
@@ -153,13 +170,36 @@ export function selectSlimPersonaBadge<
       : IMPACT_LABEL.neutral.toneClass;
 
   return {
-    primary,
+    visible,
     extraCount: hidden.length,
     hiddenHasNerf,
     hiddenHasMixed,
     overflowToneClass,
     summaryText: orderedImpacts.map(formatPersonaBadgeText).join(" · "),
     orderedImpacts,
+  };
+}
+
+/**
+ * 슬림 레일 카드용 페르소나 배지를 선택합니다.
+ * 심각도 순(nerf > mixed > buff > neutral)으로 정렬하되 동률은 원본 순서를 유지합니다.
+ * preferredGroup이 주어지면 해당 그룹을 우선 배치합니다.
+ */
+export function selectSlimPersonaBadge<
+  T extends PersonaBadgeInput = PersonaImpact,
+>(
+  impacts: readonly T[],
+  preferredGroup?: PersonaGroup | null,
+): SlimPersonaBadgeSummary<T> {
+  const selection = selectPersonaBadges(impacts, 1, preferredGroup);
+  return {
+    primary: selection.visible[0] ?? null,
+    extraCount: selection.extraCount,
+    hiddenHasNerf: selection.hiddenHasNerf,
+    hiddenHasMixed: selection.hiddenHasMixed,
+    overflowToneClass: selection.overflowToneClass,
+    summaryText: selection.summaryText,
+    orderedImpacts: selection.orderedImpacts,
   };
 }
 
