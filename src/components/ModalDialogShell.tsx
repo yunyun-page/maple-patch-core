@@ -5,7 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { ReactNode, UIEvent } from "react";
+import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import {
@@ -19,6 +19,55 @@ const CANCEL_DURATION_MS = 220;
 
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+export interface ModalScrollMetrics {
+  scrollHeight: number;
+  clientHeight: number;
+  scrollTop: number;
+}
+
+export interface ModalRingTarget {
+  style: Pick<CSSStyleDeclaration, "setProperty">;
+}
+
+export function scheduleModalScrollUpdate(
+  scrollRafRef: { current: number | null },
+  scrollRef: { current: ModalScrollMetrics | null },
+  ringRef: { current: ModalRingTarget | null },
+  requestFrame: (cb: FrameRequestCallback) => number = (cb) =>
+    window.requestAnimationFrame(cb),
+): void {
+  if (scrollRafRef.current !== null) return;
+  scrollRafRef.current = requestFrame(() => {
+    scrollRafRef.current = null;
+    const ring = ringRef.current;
+    const el = scrollRef.current;
+    if (!ring || !el) return;
+    const max = el.scrollHeight - el.clientHeight;
+    if (max <= 0) {
+      ring.style.setProperty("--scroll-ratio", "0");
+      return;
+    }
+    const ratio =
+      max - el.scrollTop <= 2
+        ? 1
+        : Math.min(1, Math.max(0, el.scrollTop / max));
+    ring.style.setProperty(
+      "--scroll-ratio",
+      String(ratio >= 1 ? 1.005 : ratio),
+    );
+  });
+}
+
+export function cancelModalScrollUpdate(
+  scrollRafRef: { current: number | null },
+  cancelFrame: (id: number) => void = (id) => window.cancelAnimationFrame(id),
+): void {
+  if (scrollRafRef.current !== null) {
+    cancelFrame(scrollRafRef.current);
+    scrollRafRef.current = null;
+  }
+}
 
 export interface ModalSlideData {
   key: string;
@@ -71,6 +120,7 @@ export function ModalDialogShell({
   const animTimerRef = useRef<number | null>(null);
   const cancelHideTimerRef = useRef<number | null>(null);
   const transitionCleanupRef = useRef<(() => void) | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
 
   // Modal history / focus management refs
   const closeBtnRef = useRef<HTMLButtonElement>(null);
@@ -260,6 +310,7 @@ export function ModalDialogShell({
   // Synchronously reset track position, adjacent slot visibility, scroll position, and progress ring before paint when slide commits
   useIsomorphicLayoutEffect(() => {
     clearPendingAnimation();
+    cancelModalScrollUpdate(scrollRafRef);
     isAnimatingRef.current = false;
     if (trackRef.current) {
       trackRef.current.style.transition = "none";
@@ -454,6 +505,7 @@ export function ModalDialogShell({
       window.removeEventListener("keydown", onKeyDown);
       backgroundEls.forEach((el) => el.removeAttribute("inert"));
       clearPendingAnimation();
+      cancelModalScrollUpdate(scrollRafRef);
       const last = lastFocusedRef.current;
       if (last && document.contains(last)) {
         try {
@@ -467,23 +519,8 @@ export function ModalDialogShell({
 
   if (!open || !currentSlide || typeof document === "undefined") return null;
 
-  const handleScroll = (e: UIEvent<HTMLDivElement>) => {
-    const ring = ringRef.current;
-    if (!ring) return;
-    const el = e.currentTarget;
-    const max = el.scrollHeight - el.clientHeight;
-    if (max <= 0) {
-      ring.style.setProperty("--scroll-ratio", "0");
-      return;
-    }
-    const ratio =
-      max - el.scrollTop <= 2
-        ? 1
-        : Math.min(1, Math.max(0, el.scrollTop / max));
-    ring.style.setProperty(
-      "--scroll-ratio",
-      String(ratio >= 1 ? 1.005 : ratio),
-    );
+  const handleScroll = () => {
+    scheduleModalScrollUpdate(scrollRafRef, scrollRef, ringRef);
   };
 
   const renderCard = (
