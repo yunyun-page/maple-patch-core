@@ -40,8 +40,9 @@ jobs:
 
       - name: Resolve and assert checked-out commit
         id: resolve-ref
+        env:
+          EXPECTED_REF: ${{ inputs.ref || github.sha }}
         run: |
-          EXPECTED_REF="${{ inputs.ref || github.sha }}"
           EXPECTED_SHA="$(git rev-parse --verify "${EXPECTED_REF}^{commit}")"
           ACTUAL_SHA="$(git rev-parse HEAD)"
           echo "expected ref: $EXPECTED_REF ($EXPECTED_SHA)"
