@@ -27,7 +27,11 @@ import {
   findPrecedingTestworldPatch,
   shouldPauseLiveSyncDuringTestWeek,
 } from "@/lib/patchCycle";
-import { PatchIndexSchema, type PatchIndexEntry } from "@/lib/schema";
+import {
+  PatchIndexSchema,
+  isAllowedNexonNoticeUrl,
+  type PatchIndexEntry,
+} from "@/lib/schema";
 
 export interface CliArgs {
   url?: string;
@@ -151,10 +155,7 @@ export function validateNoticeUrlForServer(
   } catch {
     throw new Error(`공지 URL 형식이 올바르지 않습니다: ${url}`);
   }
-  if (
-    parsed.protocol !== "https:" ||
-    parsed.hostname.toLowerCase() !== "maplestory.nexon.com"
-  ) {
+  if (!isAllowedNexonNoticeUrl(url)) {
     throw new Error("공지 URL은 maplestory.nexon.com의 HTTPS 주소여야 합니다.");
   }
 
