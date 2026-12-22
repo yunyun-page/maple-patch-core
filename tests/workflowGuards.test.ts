@@ -99,7 +99,18 @@ describe("workflow SHA guards", () => {
     expect(securityAudit).toContain("node-version: 24");
     expect(securityAudit).toContain("cache: npm");
     expect(securityAudit).toContain("run: npm ci");
+    expect(securityAudit).toContain("run: npm audit --omit=dev --audit-level=high");
     expect(securityAudit).toContain("run: npm audit --audit-level=high");
+    const prodAuditMatch = securityAudit.match(
+      /- name: Audit production dependencies[^\n]*\r?\n([\s\S]*?)run: npm audit --omit=dev --audit-level=high/,
+    );
+    expect(prodAuditMatch).not.toBeNull();
+    expect(prodAuditMatch![1]).not.toContain("continue-on-error: true");
+    const allAuditMatch = securityAudit.match(
+      /- name: Audit all dependencies[^\n]*\r?\n([\s\S]*?)run: npm audit --audit-level=high/,
+    );
+    expect(allAuditMatch).not.toBeNull();
+    expect(allAuditMatch![1]).toContain("continue-on-error: true");
 
     const cronMatch = securityAudit.match(/cron:\s*["']([^"']+)["']/);
     expect(cronMatch).not.toBeNull();

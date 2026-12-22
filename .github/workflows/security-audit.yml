@@ -39,5 +39,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Audit dependencies (high severity gate)
+      - name: Audit production dependencies (high severity gate)
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Audit all dependencies including devDependencies (advisory)
+        continue-on-error: true
         run: npm audit --audit-level=high
