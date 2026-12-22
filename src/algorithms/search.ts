@@ -160,8 +160,11 @@ export const SEARCH_SYNONYMS: Record<string, readonly string[]> = {
 };
 
 /** Legacy single-target alias map preserved for backward compatibility. */
-export const JOB_ALIASES: Record<string, string> = Object.fromEntries(
-  Object.entries(SEARCH_SYNONYMS).map(([k, v]) => [k, v[0]]),
+export const JOB_ALIASES: Record<string, string> = Object.assign(
+  Object.create(null) as Record<string, string>,
+  Object.fromEntries(
+    Object.entries(SEARCH_SYNONYMS).map(([k, v]) => [k, v[0]]),
+  ),
 );
 
 /** Curated pure-choseong abbreviations mapped to canonical terms. */
@@ -179,20 +182,23 @@ export const CHOSEONG_ALIASES: Record<string, readonly string[]> = {
   ㅊㅅ: ["챌린저스월드", "체인지스크롤"],
 };
 
-const NORMALIZED_SYNONYMS: Record<string, readonly string[]> = Object.fromEntries(
-  Object.entries(SEARCH_SYNONYMS).map(([k, list]) => [
-    normalizeSearchText(k),
-    list.map(normalizeSearchText).filter(Boolean),
-  ]),
+const NORMALIZED_SYNONYMS = new Map<string, readonly string[]>(
+  Object.entries(SEARCH_SYNONYMS).map(
+    ([k, list]): [string, readonly string[]] => [
+      normalizeSearchText(k),
+      list.map(normalizeSearchText).filter(Boolean),
+    ],
+  ),
 );
 
-const NORMALIZED_CHOSEONG_ALIASES: Record<string, readonly string[]> =
-  Object.fromEntries(
-    Object.entries(CHOSEONG_ALIASES).map(([k, list]) => [
+const NORMALIZED_CHOSEONG_ALIASES = new Map<string, readonly string[]>(
+  Object.entries(CHOSEONG_ALIASES).map(
+    ([k, list]): [string, readonly string[]] => [
       k,
       list.map(normalizeSearchText).filter(Boolean),
-    ]),
-  );
+    ],
+  ),
+);
 
 /**
  * Expand a normalized search token into itself plus any domain synonyms.
@@ -201,7 +207,7 @@ const NORMALIZED_CHOSEONG_ALIASES: Record<string, readonly string[]> =
 export function expandSearchSynonyms(rawToken: string): string[] {
   const norm = normalizeSearchText(rawToken);
   if (!norm) return [];
-  const expanded = NORMALIZED_SYNONYMS[norm];
+  const expanded = NORMALIZED_SYNONYMS.get(norm);
   if (!expanded) return [norm];
   const out = new Set<string>([norm, ...expanded]);
   return [...out];
@@ -361,7 +367,7 @@ export function buildSearchIndex(
 function matchFieldWeight(token: string, field: SearchField): number {
   if (field.text.includes(token)) return field.weight;
 
-  const synonyms = NORMALIZED_SYNONYMS[token];
+  const synonyms = NORMALIZED_SYNONYMS.get(token);
   if (synonyms && synonyms.some((syn) => field.text.includes(syn))) {
     return field.weight * 0.9;
   }
@@ -370,7 +376,7 @@ function matchFieldWeight(token: string, field: SearchField): number {
     if (token.length < 2) return 0;
 
     // 1. Curated pure-choseong alias match (e.g. "ㅂㅁ" -> "보우마스터")
-    const aliasTargets = NORMALIZED_CHOSEONG_ALIASES[token];
+    const aliasTargets = NORMALIZED_CHOSEONG_ALIASES.get(token);
     if (aliasTargets && aliasTargets.some((t) => field.text.includes(t))) {
       return field.weight * 0.85;
     }
