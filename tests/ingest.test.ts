@@ -10,9 +10,11 @@ import {
 import {
   acquireNoticeForIngest,
   assertNoItemCountRegression,
+  assertRefinementApplied,
   evaluateCloudflareBlockFailure,
   evaluateCloudflareRecovery,
   evaluateMaintenanceFailure,
+  findMatchingReferencePatch,
   normalizeCloudflareBlockState,
   normalizeMaintenanceState,
   parseArgs,
@@ -96,6 +98,159 @@ describe("ingest CLI argument validation", () => {
     expect(() => assertNoItemCountRegression(34, 5, true)).not.toThrow();
     expect(() => assertNoItemCountRegression(34, 20, false)).not.toThrow();
     expect(() => assertNoItemCountRegression(6, 2, false)).not.toThrow();
+  });
+
+  it("blocks unrefined patches when Pass 2 is enabled unless --force is set or items is empty", () => {
+    const unrefined = {
+      enabled: true,
+      applied: false,
+      requestedModel: "gemini-3.8-flash",
+      modelVersion: null,
+      refinedItemCount: 0,
+      fallbackReason: "남은 전체 시간 예산 부족(8s)으로 2차 보정 생략",
+      usage: {},
+    };
+    const refined = {
+      ...unrefined,
+      applied: true,
+      modelVersion: "gemini-3.8-flash",
+      refinedItemCount: 25,
+    };
+
+    expect(() => assertRefinementApplied(unrefined, 25, false)).toThrow(
+      /2차 AI 규칙 보정\(Pass 2\)이 미적용/,
+    );
+    expect(() => assertRefinementApplied(unrefined, 25, true)).not.toThrow();
+    expect(() => assertRefinementApplied(unrefined, 0, false)).not.toThrow();
+    expect(() => assertRefinementApplied(refined, 25, false)).not.toThrow();
+    expect(() => assertRefinementApplied(undefined, 25, false)).not.toThrow();
+  });
+
+  it("guards large new patches against under-extraction using a matching test patch or char-count floor", () => {
+    // 1.2.422-live (205,483 chars, 25 items) vs 1.2.209-test (202,135 chars, 51 items) -> 25 < ceil(51*0.5)=26
+    const refTest = {
+      id: "1.2.209-test",
+      charCount: 202_135,
+      itemCount: 51,
+    };
+    expect(() =>
+      assertNoItemCountRegression(0, 25, false, {
+        rawCharCount: 205_483,
+        referencePatch: refTest,
+      }),
+    ).toThrow(/신규 패치 항목 수 과소 추출 감지/);
+    expect(() =>
+      assertNoItemCountRegression(0, 25, true, {
+        rawCharCount: 205_483,
+        referencePatch: refTest,
+      }),
+    ).not.toThrow();
+    expect(() =>
+      assertNoItemCountRegression(0, 26, false, {
+        rawCharCount: 205_483,
+        referencePatch: refTest,
+      }),
+    ).not.toThrow();
+
+    // Large new patch without a matching test reference uses char-count floor (200k -> min 20)
+    expect(() =>
+      assertNoItemCountRegression(0, 12, false, {
+        rawCharCount: 200_000,
+        referencePatch: null,
+      }),
+    ).toThrow(/대형 신규 패치 항목 수 과소 추출 감지/);
+    expect(() =>
+      assertNoItemCountRegression(0, 12, true, {
+        rawCharCount: 200_000,
+        referencePatch: null,
+      }),
+    ).not.toThrow();
+    expect(() =>
+      assertNoItemCountRegression(0, 20, false, {
+        rawCharCount: 200_000,
+        referencePatch: null,
+      }),
+    ).not.toThrow();
+
+    // Small new patch with zero or few items is allowed
+    expect(() =>
+      assertNoItemCountRegression(0, 0, false, {
+        rawCharCount: 5_000,
+        referencePatch: null,
+      }),
+    ).not.toThrow();
+  });
+
+  it("matches recent same-scale test patches for live ingestion reference checks", () => {
+    const match = findMatchingReferencePatch({
+      targetServer: "live",
+      targetPublishedAt: "2026-12-17",
+      rawCharCount: 205_483,
+      candidates: [
+        {
+          id: "1.2.208-test",
+          server: "test",
+          publishedAt: "2026-10-01",
+          itemCount: 40,
+          charCount: 190_000,
+        },
+        {
+          id: "1.2.209-test",
+          server: "test",
+          publishedAt: "2026-12-13",
+          itemCount: 51,
+          charCount: 202_135,
+        },
+        {
+          id: "1.2.421-live",
+          server: "live",
+          publishedAt: "2026-12-15",
+          itemCount: 35,
+          charCount: 200_000,
+        },
+      ],
+    });
+    expect(match).toEqual({
+      id: "1.2.209-test",
+      charCount: 202_135,
+      itemCount: 51,
+    });
+
+    // Does not match when size differs by > 35%
+    expect(
+      findMatchingReferencePatch({
+        targetServer: "live",
+        targetPublishedAt: "2026-12-17",
+        rawCharCount: 50_000,
+        candidates: [
+          {
+            id: "1.2.209-test",
+            server: "test",
+            publishedAt: "2026-12-13",
+            itemCount: 51,
+            charCount: 202_135,
+          },
+        ],
+      }),
+    ).toBeNull();
+
+    // Does not apply to test server targets
+    expect(
+      findMatchingReferencePatch({
+        targetServer: "test",
+        targetPublishedAt: "2026-12-17",
+        rawCharCount: 202_135,
+        candidates: [
+          {
+            id: "1.2.209-test",
+            server: "test",
+            publishedAt: "2026-12-13",
+            itemCount: 51,
+            charCount: 202_135,
+          },
+        ],
+      }),
+    ).toBeNull();
   });
 
   it("defers only non-forced live --latest runs when GameMaintenanceError occurs", () => {

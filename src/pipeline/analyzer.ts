@@ -52,7 +52,10 @@ export const DEFAULT_GEMINI_FALLBACK_MODELS = [
   "gemini-3.5-flash-lite",
 ] as const;
 export const DEFAULT_GEMINI_REQUEST_TIMEOUT_MS = 600_000;
+export const DEFAULT_GEMINI_FIRST_CHUNK_TIMEOUT_MS = 120_000;
+export const DEFAULT_GEMINI_IDLE_TIMEOUT_MS = 60_000;
 export const DEFAULT_GEMINI_REFINEMENT_TIMEOUT_MS = 300_000;
+export const DEFAULT_GEMINI_PASS2_RESERVE_MS = 240_000;
 export const DEFAULT_GEMINI_TOTAL_BUDGET_MS = 1_200_000;
 export const DEFAULT_GEMINI_RETRY_DELAY_MS = 3_000;
 export const DEFAULT_GEMINI_BURST_BASE_DELAY_MS = 30_000;
@@ -361,6 +364,7 @@ export interface AnalyzePatchOptions {
   freeOnly?: boolean;
   fetchImpl?: typeof fetch;
   geminiGenerateImpl?: GeminiGenerateImpl;
+  geminiGenerateStreamImpl?: GeminiGenerateStreamImpl;
   geminiFallbackModels?: string[];
   maxAttempts?: number;
   attemptsPerModel?: number;
@@ -1881,6 +1885,29 @@ export type GeminiGenerateImpl = (
   request: GeminiGenerateRequest,
 ) => Promise<GeminiGenerateResponse>;
 
+export interface GeminiStreamChunk {
+  text?: string | null;
+  modelVersion?: string | null;
+  usageMetadata?: LlmUsageMetadata;
+}
+
+export type GeminiGenerateStreamImpl = (
+  request: GeminiGenerateRequest,
+) => Promise<AsyncIterable<GeminiStreamChunk>>;
+
+class GeminiTimeoutError extends Error {
+  readonly kind: TimeoutKind;
+  readonly timeoutMs: number;
+  readonly code = "timeout";
+
+  constructor(kind: TimeoutKind, timeoutMs: number, message: string) {
+    super(message);
+    this.name = "TimeoutError";
+    this.kind = kind;
+    this.timeoutMs = timeoutMs;
+  }
+}
+
 export type GeminiErrorKind =
   | "quota_exceeded"
   | "rate_limit_exceeded"
@@ -1993,7 +2020,7 @@ export function classifyGeminiError(err: unknown): GeminiErrorKind {
   if (status !== undefined && status >= 500) return "transient";
 
   if (
-    /timed?\s*out|timeout|aborted|fetch failed|network|econnreset|socket|service_unavailable/.test(
+    /timed?\s*out|timeout|타임아웃|aborted|fetch failed|network|econnreset|socket|service_unavailable/.test(
       text,
     )
   ) {
@@ -2238,6 +2265,7 @@ function buildGeminiUsageMetadata(
 async function executeGeminiJsonRequest(params: {
   apiKey: string;
   generateImpl?: GeminiGenerateImpl;
+  generateStreamImpl?: GeminiGenerateStreamImpl;
   models: string[];
   exhaustedModels: Set<string>;
   systemPrompt: string;
@@ -2247,6 +2275,8 @@ async function executeGeminiJsonRequest(params: {
   temperature: number;
   maxOutputTokens: number;
   requestTimeoutMs: number;
+  firstChunkTimeoutMs?: number;
+  idleTimeoutMs?: number;
   retryDelayMs: number;
   burstBaseDelayMs: number;
   overloadBaseDelayMs: number;
@@ -2267,11 +2297,119 @@ async function executeGeminiJsonRequest(params: {
   let lastError: Error | null = null;
   let stopAll = false;
 
+  const firstChunkTimeoutMs = Math.max(
+    0,
+    Math.floor(
+      params.firstChunkTimeoutMs ?? DEFAULT_GEMINI_FIRST_CHUNK_TIMEOUT_MS,
+    ),
+  );
+  const idleTimeoutMs = Math.max(
+    0,
+    Math.floor(params.idleTimeoutMs ?? DEFAULT_GEMINI_IDLE_TIMEOUT_MS),
+  );
+
   let client: GoogleGenAI | null = null;
-  const callGenerate = async (
+
+  const callWithTimeout = async (
     model: string,
-    signal: AbortSignal,
   ): Promise<GeminiGenerateResponse> => {
+    let effectiveTotalTimeoutMs = params.requestTimeoutMs;
+    if (params.deadlineAt !== null) {
+      const remainingMs = params.deadlineAt - Date.now();
+      if (remainingMs <= 0) {
+        throw new GeminiTimeoutError(
+          "total",
+          0,
+          `[${params.logPrefix}] 전체 시간 예산 초과로 중단 (model=${model})`,
+        );
+      }
+      effectiveTotalTimeoutMs =
+        params.requestTimeoutMs > 0
+          ? Math.min(params.requestTimeoutMs, Math.max(1, remainingMs))
+          : Math.max(1, remainingMs);
+    }
+
+    const controller = new AbortController();
+    let abortError: GeminiTimeoutError | null = null;
+    let totalTimer: ReturnType<typeof setTimeout> | null = null;
+    let firstChunkTimer: ReturnType<typeof setTimeout> | null = null;
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    let receivedFirstChunk = false;
+
+    const clearTimer = (t: ReturnType<typeof setTimeout> | null) => {
+      if (t !== null) clearTimeout(t);
+    };
+
+    let rejectOnAbort: ((err: Error) => void) | null = null;
+    const abortPromise = new Promise<never>((_, reject) => {
+      rejectOnAbort = reject;
+    });
+    // Prevent unhandledRejection if abort fires after main promise settles
+    abortPromise.catch(() => {});
+
+    const triggerTimeout = (kind: TimeoutKind, ms: number, label: string) => {
+      if (abortError) return;
+      abortError = new GeminiTimeoutError(
+        kind,
+        ms,
+        `${label} (${Math.round(ms / 1000)}s 초과, model=${model})`,
+      );
+      controller.abort(abortError);
+      rejectOnAbort?.(abortError);
+    };
+
+    const armIdleTimer = () => {
+      clearTimer(idleTimer);
+      idleTimer = null;
+      if (idleTimeoutMs > 0) {
+        idleTimer = setTimeout(() => {
+          triggerTimeout(
+            "idle",
+            idleTimeoutMs,
+            "Gemini 스트림 정체 타임아웃",
+          );
+        }, idleTimeoutMs);
+      }
+    };
+
+    const onChunkReceived = () => {
+      if (!receivedFirstChunk) {
+        receivedFirstChunk = true;
+        clearTimer(firstChunkTimer);
+        firstChunkTimer = null;
+      }
+      armIdleTimer();
+    };
+
+    if (effectiveTotalTimeoutMs > 0) {
+      totalTimer = setTimeout(() => {
+        triggerTimeout(
+          "total",
+          effectiveTotalTimeoutMs,
+          "Gemini 전체 상한 타임아웃",
+        );
+      }, effectiveTotalTimeoutMs);
+    }
+
+    const effectiveFirstChunkMs =
+      firstChunkTimeoutMs > 0 && effectiveTotalTimeoutMs > 0
+        ? Math.min(firstChunkTimeoutMs, effectiveTotalTimeoutMs)
+        : firstChunkTimeoutMs;
+
+    if (
+      effectiveFirstChunkMs > 0 &&
+      (effectiveTotalTimeoutMs === 0 ||
+        effectiveFirstChunkMs < effectiveTotalTimeoutMs)
+    ) {
+      firstChunkTimer = setTimeout(() => {
+        triggerTimeout(
+          "first_token",
+          effectiveFirstChunkMs,
+          "Gemini 초기 응답/첫 청크 타임아웃",
+        );
+      }, effectiveFirstChunkMs);
+    }
+
     const request: GeminiGenerateRequest = {
       model,
       systemInstruction: params.systemPrompt,
@@ -2280,53 +2418,87 @@ async function executeGeminiJsonRequest(params: {
       schemaName: params.schemaName,
       temperature: params.temperature,
       maxOutputTokens: params.maxOutputTokens,
-      signal,
+      signal: controller.signal,
     };
-    if (params.generateImpl) {
-      return params.generateImpl(request);
-    }
-    client ??= new GoogleGenAI({ apiKey: params.apiKey });
-    const response = await client.models.generateContent({
-      model,
-      contents: params.userPrompt,
-      config: {
-        systemInstruction: params.systemPrompt,
-        responseMimeType: "application/json",
-        responseSchema: params.responseSchema,
-        temperature: params.temperature,
-        maxOutputTokens: params.maxOutputTokens,
-        abortSignal: signal,
-      },
-    });
-    return {
-      text: response.text,
-      modelVersion:
-        (response as { modelVersion?: string }).modelVersion ?? null,
-      usageMetadata: response.usageMetadata as LlmUsageMetadata | undefined,
-    };
-  };
 
-  const callWithTimeout = async (
-    model: string,
-  ): Promise<GeminiGenerateResponse> => {
-    const controller = new AbortController();
-    let timeoutError: Error | null = null;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    if (params.requestTimeoutMs > 0) {
-      timer = setTimeout(() => {
-        timeoutError = new Error(
-          `Gemini 요청 타임아웃 (${Math.round(params.requestTimeoutMs / 1000)}s 초과, model=${model})`,
-        );
-        controller.abort(timeoutError);
-      }, params.requestTimeoutMs);
-    }
     try {
-      return await callGenerate(model, controller.signal);
+      if (params.generateImpl && !params.generateStreamImpl) {
+        return await Promise.race([params.generateImpl(request), abortPromise]);
+      }
+
+      const streamPromise: Promise<AsyncIterable<GeminiStreamChunk>> =
+        params.generateStreamImpl
+          ? params.generateStreamImpl(request)
+          : (async () => {
+              client ??= new GoogleGenAI({ apiKey: params.apiKey });
+              return client.models.generateContentStream({
+                model,
+                contents: params.userPrompt,
+                config: {
+                  systemInstruction: params.systemPrompt,
+                  responseMimeType: "application/json",
+                  responseSchema: params.responseSchema,
+                  temperature: params.temperature,
+                  maxOutputTokens: params.maxOutputTokens,
+                  abortSignal: controller.signal,
+                },
+              });
+            })();
+
+      const stream = await Promise.race([streamPromise, abortPromise]);
+      const iterator = stream[Symbol.asyncIterator]();
+      const textParts: string[] = [];
+      let totalTextChars = 0;
+      let modelVersion: string | null = null;
+      let usageMetadata: LlmUsageMetadata | undefined;
+      const streamStartedAt = Date.now();
+      let lastProgressLogAt = streamStartedAt;
+
+      try {
+        while (true) {
+          const step = await Promise.race([iterator.next(), abortPromise]);
+          if (step.done) break;
+          const chunk = step.value;
+          onChunkReceived();
+
+          if (typeof chunk?.text === "string" && chunk.text.length > 0) {
+            textParts.push(chunk.text);
+            totalTextChars += chunk.text.length;
+          }
+          if (typeof chunk?.modelVersion === "string" && chunk.modelVersion) {
+            modelVersion = chunk.modelVersion;
+          }
+          if (chunk?.usageMetadata) {
+            usageMetadata = chunk.usageMetadata as LlmUsageMetadata;
+          }
+
+          const now = Date.now();
+          if (now - lastProgressLogAt >= 15_000) {
+            lastProgressLogAt = now;
+            const elapsedSec = ((now - streamStartedAt) / 1000).toFixed(0);
+            console.log(
+              `[${params.logPrefix}] 스트리밍 수신 중... (${elapsedSec}s, ${totalTextChars.toLocaleString("en-US")}자)`,
+            );
+          }
+        }
+      } finally {
+        if (abortError && typeof iterator.return === "function") {
+          void Promise.resolve(iterator.return()).catch(() => {});
+        }
+      }
+
+      return {
+        text: textParts.join(""),
+        modelVersion,
+        usageMetadata,
+      };
     } catch (err) {
-      if (timeoutError) throw timeoutError;
+      if (abortError) throw abortError;
       throw err;
     } finally {
-      if (timer) clearTimeout(timer);
+      clearTimer(totalTimer);
+      clearTimer(firstChunkTimer);
+      clearTimer(idleTimer);
     }
   };
 
@@ -2599,9 +2771,12 @@ async function refinePatchClassificationWithGemini(params: {
   basePatch: PatchSummary;
   apiKey: string;
   generateImpl?: GeminiGenerateImpl;
+  generateStreamImpl?: GeminiGenerateStreamImpl;
   models: string[];
   exhaustedModels: Set<string>;
   requestTimeoutMs: number;
+  firstChunkTimeoutMs?: number;
+  idleTimeoutMs?: number;
   retryDelayMs: number;
   burstBaseDelayMs: number;
   overloadBaseDelayMs: number;
@@ -2616,6 +2791,7 @@ async function refinePatchClassificationWithGemini(params: {
   const res = await executeGeminiJsonRequest({
     apiKey: params.apiKey,
     generateImpl: params.generateImpl,
+    generateStreamImpl: params.generateStreamImpl,
     models: params.models,
     exhaustedModels: params.exhaustedModels,
     systemPrompt: REFINEMENT_SYSTEM_PROMPT,
@@ -2625,6 +2801,8 @@ async function refinePatchClassificationWithGemini(params: {
     temperature: 0.1,
     maxOutputTokens: DEFAULT_GEMINI_REFINEMENT_MAX_OUTPUT_TOKENS,
     requestTimeoutMs: params.requestTimeoutMs,
+    firstChunkTimeoutMs: params.firstChunkTimeoutMs,
+    idleTimeoutMs: params.idleTimeoutMs,
     retryDelayMs: params.retryDelayMs,
     burstBaseDelayMs: params.burstBaseDelayMs,
     overloadBaseDelayMs: params.overloadBaseDelayMs,
@@ -2758,12 +2936,59 @@ export async function analyzePatchWithGemini(
         ),
     ),
   );
+  const firstChunkTimeoutMs = Math.max(
+    0,
+    Math.floor(
+      options.firstTokenTimeoutMs ??
+        readEnvNonNegativeInt(
+          process.env.GEMINI_FIRST_CHUNK_TIMEOUT_MS,
+          DEFAULT_GEMINI_FIRST_CHUNK_TIMEOUT_MS,
+        ),
+    ),
+  );
+  const idleTimeoutMs = Math.max(
+    0,
+    Math.floor(
+      options.idleTimeoutMs ??
+        readEnvNonNegativeInt(
+          process.env.GEMINI_IDLE_TIMEOUT_MS,
+          DEFAULT_GEMINI_IDLE_TIMEOUT_MS,
+        ),
+    ),
+  );
+  const enableRefinement =
+    options.enableSecondPassRefinement ??
+    (process.env.GEMINI_ENABLE_REFINEMENT?.trim().toLowerCase() !== "false");
+  const refinementTimeoutMs = Math.max(
+    0,
+    Math.floor(
+      options.refinementTimeoutMs ??
+        readEnvNonNegativeInt(
+          process.env.GEMINI_REFINEMENT_TIMEOUT_MS,
+          DEFAULT_GEMINI_REFINEMENT_TIMEOUT_MS,
+        ),
+    ),
+  );
   const totalBudgetMs = Math.max(
     0,
     Math.floor(options.totalBudgetMs ?? DEFAULT_GEMINI_TOTAL_BUDGET_MS),
   );
   const deadlineAt =
     totalBudgetMs > 0 ? pipelineStartedAt + totalBudgetMs : null;
+  // Pass 2가 활성화된 경우 Pass 1 재시도가 전체 예산을 고갈시켜 Pass 2를 생략하지 않도록
+  // Pass 2 전용 시간 창(기본 최대 240s, 전체 예산의 최대 50%)을 사전 확보합니다.
+  const desiredPass2ReserveMs =
+    refinementTimeoutMs > 0
+      ? Math.min(refinementTimeoutMs, DEFAULT_GEMINI_PASS2_RESERVE_MS)
+      : DEFAULT_GEMINI_PASS2_RESERVE_MS;
+  const pass2ReserveMs =
+    enableRefinement && totalBudgetMs > 0
+      ? Math.min(desiredPass2ReserveMs, Math.floor(totalBudgetMs * 0.5))
+      : 0;
+  const pass1DeadlineAt =
+    deadlineAt !== null
+      ? pipelineStartedAt + Math.max(1, totalBudgetMs - pass2ReserveMs)
+      : null;
   const transientAttemptsPerModel = Math.max(
     1,
     Math.floor(
@@ -2791,6 +3016,7 @@ export async function analyzePatchWithGemini(
   const res = await executeGeminiJsonRequest({
     apiKey,
     generateImpl: options.geminiGenerateImpl,
+    generateStreamImpl: options.geminiGenerateStreamImpl,
     models: candidateModels,
     exhaustedModels,
     systemPrompt: SYSTEM_PROMPT,
@@ -2800,6 +3026,8 @@ export async function analyzePatchWithGemini(
     temperature: 0.2,
     maxOutputTokens: DEFAULT_GEMINI_PASS1_MAX_OUTPUT_TOKENS,
     requestTimeoutMs,
+    firstChunkTimeoutMs,
+    idleTimeoutMs,
     retryDelayMs,
     burstBaseDelayMs,
     overloadBaseDelayMs,
@@ -2812,7 +3040,7 @@ export async function analyzePatchWithGemini(
       1,
       Math.floor(options.maxAttempts ?? candidateModels.length * 5),
     ),
-    deadlineAt,
+    deadlineAt: pass1DeadlineAt,
     logPrefix: "gemini",
     validateParsedJson: (parsedJson) => {
       pass1Validation = validatePass1Patch(parsedJson, options);
@@ -2847,10 +3075,6 @@ export async function analyzePatchWithGemini(
     usage: res.usage,
   };
 
-  const enableRefinement =
-    options.enableSecondPassRefinement ??
-    (process.env.GEMINI_ENABLE_REFINEMENT?.trim().toLowerCase() !== "false");
-
   if (enableRefinement && authoritativePatch.items.length > 0) {
     const failedSet = new Set(res.failedModels);
     const pass2Models = dedupePreserveOrder([
@@ -2863,16 +3087,6 @@ export async function analyzePatchWithGemini(
       ),
     ]);
 
-    const refinementTimeoutMs = Math.max(
-      0,
-      Math.floor(
-        options.refinementTimeoutMs ??
-          readEnvNonNegativeInt(
-            process.env.GEMINI_REFINEMENT_TIMEOUT_MS,
-            DEFAULT_GEMINI_REFINEMENT_TIMEOUT_MS,
-          ),
-      ),
-    );
     const refinementTransientAttempts = Math.max(
       1,
       Math.floor(
@@ -2932,9 +3146,12 @@ export async function analyzePatchWithGemini(
         basePatch: authoritativePatch,
         apiKey,
         generateImpl: options.geminiGenerateImpl,
+        generateStreamImpl: options.geminiGenerateStreamImpl,
         models: pass2Models,
         exhaustedModels,
         requestTimeoutMs: effectiveRefinementTimeoutMs,
+        firstChunkTimeoutMs,
+        idleTimeoutMs,
         retryDelayMs,
         burstBaseDelayMs,
         overloadBaseDelayMs,
@@ -3001,7 +3218,10 @@ export async function rescorePatchWithGemini(
     apiKey?: string;
     model?: string;
     geminiGenerateImpl?: GeminiGenerateImpl;
+    geminiGenerateStreamImpl?: GeminiGenerateStreamImpl;
     retryDelayMs?: number;
+    firstTokenTimeoutMs?: number;
+    idleTimeoutMs?: number;
   } = {},
 ): Promise<RefinementPassResult> {
   const apiKey = (options.apiKey ?? process.env.GEMINI_API_KEY ?? "").trim();
@@ -3056,14 +3276,37 @@ export async function rescorePatchWithGemini(
     process.env.GEMINI_REFINEMENT_TIMEOUT_MS,
     DEFAULT_GEMINI_REFINEMENT_TIMEOUT_MS,
   );
+  const firstChunkTimeoutMs = Math.max(
+    0,
+    Math.floor(
+      options.firstTokenTimeoutMs ??
+        readEnvNonNegativeInt(
+          process.env.GEMINI_FIRST_CHUNK_TIMEOUT_MS,
+          DEFAULT_GEMINI_FIRST_CHUNK_TIMEOUT_MS,
+        ),
+    ),
+  );
+  const idleTimeoutMs = Math.max(
+    0,
+    Math.floor(
+      options.idleTimeoutMs ??
+        readEnvNonNegativeInt(
+          process.env.GEMINI_IDLE_TIMEOUT_MS,
+          DEFAULT_GEMINI_IDLE_TIMEOUT_MS,
+        ),
+    ),
+  );
 
   return refinePatchClassificationWithGemini({
     basePatch: patch,
     apiKey,
     generateImpl: options.geminiGenerateImpl,
+    generateStreamImpl: options.geminiGenerateStreamImpl,
     models,
     exhaustedModels: new Set<string>(),
     requestTimeoutMs: refinementTimeoutMs,
+    firstChunkTimeoutMs,
+    idleTimeoutMs,
     retryDelayMs,
     burstBaseDelayMs,
     overloadBaseDelayMs,

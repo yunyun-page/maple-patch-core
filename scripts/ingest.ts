@@ -21,7 +21,7 @@ import {
   type FetchedPatchNotice,
 } from "@/pipeline/fetcher";
 import { extractVersionFromTitle } from "@/pipeline/nexonApi";
-import { analyzePatch } from "@/pipeline/analyzer";
+import { analyzePatch, type LlmRefinementMeta } from "@/pipeline/analyzer";
 import { rebuildPatchIndexFile } from "@/lib/patchIndex";
 import {
   findPrecedingTestworldPatch,
@@ -440,19 +440,203 @@ export function evaluateMaintenanceFailure(params: {
   };
 }
 
-/** 기존 패치보다 항목 수가 비정상적으로 급감(50% 미만)하면 덮어쓰기를 차단합니다. */
+export const NEW_LARGE_PATCH_CHAR_THRESHOLD = 100_000;
+export const REFERENCE_PATCH_MAX_AGE_DAYS = 30;
+export const REFERENCE_PATCH_SIZE_TOLERANCE = 0.35;
+
+export interface RecentReferencePatch {
+  id: string;
+  charCount: number;
+  itemCount: number;
+}
+
+export interface ItemCountRegressionContext {
+  rawCharCount?: number;
+  referencePatch?: RecentReferencePatch | null;
+}
+
+/** Pass 2 AI 보정이 활성화되어 있고 항목이 추출되었는데 미적용이면 저장을 차단합니다. */
+export function assertRefinementApplied(
+  refinement: LlmRefinementMeta | undefined,
+  itemCount: number,
+  force = false,
+): void {
+  if (force || itemCount === 0) return;
+  if (refinement?.enabled && !refinement.applied) {
+    throw new Error(
+      `2차 AI 규칙 보정(Pass 2)이 미적용되어 패치 저장을 중단합니다 (reason=${refinement.fallbackReason ?? "unknown"}). --force로 강제 저장할 수 있습니다.`,
+    );
+  }
+}
+
+/** 본섭 신규 패치와 비슷한 시기·규모의 최근 테섭 패치를 찾아 항목 수 기준선으로 반환합니다. */
+export function findMatchingReferencePatch(params: {
+  targetServer: "live" | "test";
+  targetPublishedAt: string;
+  rawCharCount: number;
+  candidates: Array<{
+    id: string;
+    server: "live" | "test";
+    publishedAt: string;
+    itemCount: number;
+    charCount: number;
+  }>;
+}): RecentReferencePatch | null {
+  if (params.targetServer !== "live" || params.rawCharCount <= 0) {
+    return null;
+  }
+  const targetMs = Date.parse(params.targetPublishedAt);
+  if (!Number.isFinite(targetMs)) {
+    return null;
+  }
+  const maxAgeMs = REFERENCE_PATCH_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
+  const maxLeadMs = 7 * 24 * 60 * 60 * 1000;
+
+  const matching = params.candidates
+    .filter((candidate) => {
+      if (candidate.server !== "test") return false;
+      if (candidate.itemCount < 10 || candidate.charCount <= 0) return false;
+      const candMs = Date.parse(candidate.publishedAt);
+      if (!Number.isFinite(candMs)) return false;
+      const ageMs = targetMs - candMs;
+      if (ageMs < -maxLeadMs || ageMs > maxAgeMs) return false;
+      const maxChars = Math.max(params.rawCharCount, candidate.charCount);
+      const sizeDiffRatio =
+        Math.abs(params.rawCharCount - candidate.charCount) / maxChars;
+      return sizeDiffRatio <= REFERENCE_PATCH_SIZE_TOLERANCE;
+    })
+    .sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt));
+
+  const best = matching[0];
+  if (!best) return null;
+  return {
+    id: best.id,
+    charCount: best.charCount,
+    itemCount: best.itemCount,
+  };
+}
+
+/** 기존 패치보다 항목 수가 비정상적으로 급감(50% 미만)하거나 대형 신규 패치가 과소 추출되면 저장을 차단합니다. */
 export function assertNoItemCountRegression(
   existingItemCount: number,
   nextItemCount: number,
   force = false,
+  context?: ItemCountRegressionContext,
 ): void {
-  if (force || existingItemCount < 10) return;
-  const minExpected = Math.ceil(existingItemCount * 0.5);
-  if (nextItemCount < minExpected) {
-    throw new Error(
-      `항목 수 급감 감지: 기존 ${existingItemCount}개 → 새 결과 ${nextItemCount}개 (최소 ${minExpected}개 필요). 저성능 폴백 모델 또는 공지 누락 가능성이 있어 덮어쓰기를 중단합니다 (--force로 강제 가능).`,
-    );
+  if (force) return;
+  if (existingItemCount >= 10) {
+    const minExpected = Math.ceil(existingItemCount * 0.5);
+    if (nextItemCount < minExpected) {
+      throw new Error(
+        `항목 수 급감 감지: 기존 ${existingItemCount}개 → 새 결과 ${nextItemCount}개 (최소 ${minExpected}개 필요). 저성능 폴백 모델 또는 공지 누락 가능성이 있어 덮어쓰기를 중단합니다 (--force로 강제 가능).`,
+      );
+    }
+    return;
   }
+
+  if (existingItemCount === 0 && context) {
+    const ref = context.referencePatch;
+    if (ref && ref.itemCount >= 10) {
+      const minExpected = Math.ceil(ref.itemCount * 0.5);
+      if (nextItemCount < minExpected) {
+        throw new Error(
+          `신규 패치 항목 수 과소 추출 감지: 유사 규모 테섭 패치 ${ref.id}(${ref.itemCount}개, ${ref.charCount.toLocaleString("en-US")}자) 대비 새 결과 ${nextItemCount}개 (최소 ${minExpected}개 필요). 저성능 폴백 모델 또는 추출 누락 가능성이 있어 저장을 중단합니다 (--force로 강제 가능).`,
+        );
+      }
+      return;
+    }
+
+    if (
+      typeof context.rawCharCount === "number" &&
+      context.rawCharCount >= NEW_LARGE_PATCH_CHAR_THRESHOLD
+    ) {
+      const minExpected = Math.max(10, Math.floor(context.rawCharCount / 10_000));
+      if (nextItemCount < minExpected) {
+        throw new Error(
+          `대형 신규 패치 항목 수 과소 추출 감지: 원문 ${context.rawCharCount.toLocaleString("en-US")}자 대비 새 결과 ${nextItemCount}개 (최소 ${minExpected}개 필요). 저성능 폴백 모델 또는 추출 누락 가능성이 있어 저장을 중단합니다 (--force로 강제 가능).`,
+        );
+      }
+    }
+  }
+}
+
+async function loadRecentMatchingTestPatch(params: {
+  patchesDir: string;
+  rawDir: string;
+  targetServer: "live" | "test";
+  targetPublishedAt: string;
+  rawCharCount: number;
+}): Promise<RecentReferencePatch | null> {
+  if (params.targetServer !== "live") return null;
+  const indexRaw = await readIfExists(path.join(params.patchesDir, "index.json"));
+  if (!indexRaw) return null;
+
+  let entries: PatchIndexEntry[] = [];
+  try {
+    entries = PatchIndexSchema.parse(JSON.parse(indexRaw));
+  } catch {
+    return null;
+  }
+
+  const testEntries = entries.filter(
+    (entry) => entry.server === "test" && entry.totalItems >= 10,
+  );
+  if (testEntries.length === 0) return null;
+
+  const candidates: Array<{
+    id: string;
+    server: "live" | "test";
+    publishedAt: string;
+    itemCount: number;
+    charCount: number;
+  }> = [];
+
+  for (const entry of testEntries) {
+    let charCount = 0;
+    const refMetaRaw = await readIfExists(
+      path.join(params.rawDir, `${entry.id}.meta.json`),
+    );
+    if (refMetaRaw) {
+      try {
+        const parsed = JSON.parse(refMetaRaw) as {
+          llm?: { charCount?: unknown };
+        };
+        if (
+          typeof parsed.llm?.charCount === "number" &&
+          Number.isFinite(parsed.llm.charCount) &&
+          parsed.llm.charCount > 0
+        ) {
+          charCount = parsed.llm.charCount;
+        }
+      } catch {
+        // Ignore malformed meta and fall back to raw txt length
+      }
+    }
+    if (charCount <= 0) {
+      const refRawText = await readIfExists(
+        path.join(params.rawDir, `${entry.id}.txt`),
+      );
+      if (refRawText) {
+        charCount = refRawText.trim().length;
+      }
+    }
+    if (charCount > 0) {
+      candidates.push({
+        id: entry.id,
+        server: entry.server,
+        publishedAt: entry.publishedAt,
+        itemCount: entry.totalItems,
+        charCount,
+      });
+    }
+  }
+
+  return findMatchingReferencePatch({
+    targetServer: params.targetServer,
+    targetPublishedAt: params.targetPublishedAt,
+    rawCharCount: params.rawCharCount,
+    candidates,
+  });
 }
 
 async function readIfExists(filePath: string): Promise<string | null> {
@@ -1273,7 +1457,23 @@ async function main() {
     console.log(`  ${note}`);
   }
 
-  assertNoItemCountRegression(existingItemCount, patch.items.length, args.force);
+  assertRefinementApplied(llm.refinement, patch.items.length, args.force);
+
+  const referencePatch =
+    existingItemCount === 0 && !args.force
+      ? await loadRecentMatchingTestPatch({
+          patchesDir,
+          rawDir,
+          targetServer: args.server,
+          targetPublishedAt: publishedAt,
+          rawCharCount: fetched.bodyText.length,
+        })
+      : null;
+
+  assertNoItemCountRegression(existingItemCount, patch.items.length, args.force, {
+    rawCharCount: fetched.bodyText.length,
+    referencePatch,
+  });
 
   // 패치 JSON과 인덱스를 먼저 기록하고, 원본 해시 메타는 마지막에 기록합니다.
   // (중간 중단 시 재실행이 "변경 없음"으로 오판해 낡은 패치를 남기지 않기 위함)

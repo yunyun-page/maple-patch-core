@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type {
   GeminiGenerateRequest,
   GeminiGenerateResponse,
+  GeminiStreamChunk,
 } from "@/pipeline/analyzer";
 import {
   DEFAULT_GEMINI_FALLBACK_MODELS,
@@ -720,6 +721,262 @@ describe("analyzePatchWithGemini", () => {
     expect(rescored.patch.items[0].categories).toEqual(["archive"]);
     expect(rescored.patch.items[0].baseScore).toBe(20);
     expect(rescored.meta.refinedItemCount).toBe(1);
+  });
+
+  it("streams Gemini chunks and assembles text, modelVersion, and final usageMetadata", async () => {
+    const fullJson = JSON.stringify(makeValidOpenRouterPatchJson());
+    const mid = Math.floor(fullJson.length / 2);
+
+    const streamImpl = vi.fn(
+      async (
+        req: GeminiGenerateRequest,
+      ): Promise<AsyncIterable<GeminiStreamChunk>> => {
+        if (req.schemaName === "maple_patch_refinement") {
+          const refineJson = JSON.stringify({
+            refinements: [
+              {
+                id: "item-1",
+                categories: ["qol"],
+                baseScore: 74,
+                warnings: [],
+                changeType: null,
+                diff_from_prev: null,
+              },
+            ],
+          });
+          async function* genRefine(): AsyncGenerator<GeminiStreamChunk> {
+            yield { text: undefined, modelVersion: "gemini-4-hydrogen-001" };
+            yield { text: refineJson.slice(0, 20) };
+            yield {
+              text: refineJson.slice(20),
+              usageMetadata: {
+                promptTokenCount: 40,
+                candidatesTokenCount: 20,
+                thoughtsTokenCount: 5,
+                totalTokenCount: 65,
+              },
+            };
+          }
+          return genRefine();
+        }
+
+        async function* genPass1(): AsyncGenerator<GeminiStreamChunk> {
+          // Thinking-only chunk (text is undefined) still counts as stream activity
+          yield { text: undefined, modelVersion: "gemini-4-hydrogen-001" };
+          yield { text: fullJson.slice(0, mid) };
+          yield {
+            text: fullJson.slice(mid),
+            usageMetadata: {
+              promptTokenCount: 1200,
+              candidatesTokenCount: 300,
+              thoughtsTokenCount: 150,
+              totalTokenCount: 1650,
+            },
+          };
+        }
+        return genPass1();
+      },
+    );
+
+    const result = await analyzePatchWithGemini({
+      ...geminiBaseOptions,
+      geminiGenerateStreamImpl: streamImpl,
+    });
+
+    expect(streamImpl).toHaveBeenCalledTimes(2);
+    expect(result.llm.modelVersion).toBe("gemini-4-hydrogen-001");
+    expect(result.llm.usage).toEqual({
+      promptTokenCount: 1200,
+      candidatesTokenCount: 300,
+      thoughtsTokenCount: 150,
+      totalTokenCount: 1650,
+    });
+    expect(result.llm.refinement?.applied).toBe(true);
+    expect(result.llm.refinement?.modelVersion).toBe("gemini-4-hydrogen-001");
+    expect(result.llm.refinement?.usage.totalTokenCount).toBe(65);
+    expect(result.patch.items[0].baseScore).toBe(74);
+  });
+
+  it("aborts early on first-chunk hang via firstTokenTimeoutMs and succeeds on retry", async () => {
+    let attempts = 0;
+    let firstAttemptSignalAborted = false;
+
+    const streamImpl = vi.fn(
+      async (
+        req: GeminiGenerateRequest,
+      ): Promise<AsyncIterable<GeminiStreamChunk>> => {
+        attempts++;
+        if (attempts === 1) {
+          req.signal?.addEventListener("abort", () => {
+            firstAttemptSignalAborted = true;
+          });
+          return new Promise<AsyncIterable<GeminiStreamChunk>>(() => {
+            // Never resolves before first-chunk timeout
+          });
+        }
+        async function* gen(): AsyncGenerator<GeminiStreamChunk> {
+          yield {
+            text: JSON.stringify(makeValidOpenRouterPatchJson()),
+            modelVersion: req.model,
+            usageMetadata: { totalTokenCount: 100 },
+          };
+        }
+        return gen();
+      },
+    );
+
+    const startedAt = Date.now();
+    const result = await analyzePatchWithGemini({
+      ...geminiBaseOptions,
+      geminiGenerateStreamImpl: streamImpl,
+      firstTokenTimeoutMs: 40,
+      idleTimeoutMs: 200,
+      requestTimeoutMs: 5_000,
+      enableSecondPassRefinement: false,
+    });
+
+    expect(Date.now() - startedAt).toBeLessThan(2_000);
+    expect(attempts).toBe(2);
+    expect(firstAttemptSignalAborted).toBe(true);
+    expect(result.patch.items).toHaveLength(1);
+  });
+
+  it("aborts stalled mid-stream via idleTimeoutMs and succeeds on retry", async () => {
+    let attempts = 0;
+    const fullJson = JSON.stringify(makeValidOpenRouterPatchJson());
+
+    const streamImpl = vi.fn(
+      async (
+        req: GeminiGenerateRequest,
+      ): Promise<AsyncIterable<GeminiStreamChunk>> => {
+        attempts++;
+        if (attempts === 1) {
+          async function* stalled(): AsyncGenerator<GeminiStreamChunk> {
+            yield { text: fullJson.slice(0, 15), modelVersion: req.model };
+            await new Promise(() => {
+              // Stalls mid-stream after first chunk
+            });
+          }
+          return stalled();
+        }
+        async function* ok(): AsyncGenerator<GeminiStreamChunk> {
+          yield {
+            text: fullJson,
+            modelVersion: req.model,
+            usageMetadata: { totalTokenCount: 110 },
+          };
+        }
+        return ok();
+      },
+    );
+
+    const startedAt = Date.now();
+    const result = await analyzePatchWithGemini({
+      ...geminiBaseOptions,
+      geminiGenerateStreamImpl: streamImpl,
+      firstTokenTimeoutMs: 500,
+      idleTimeoutMs: 40,
+      requestTimeoutMs: 5_000,
+      enableSecondPassRefinement: false,
+    });
+
+    expect(Date.now() - startedAt).toBeLessThan(2_000);
+    expect(attempts).toBe(2);
+    expect(result.patch.items).toHaveLength(1);
+  });
+
+  it("reserves Pass 2 budget from totalBudgetMs and clamps Pass 1 attempt timeouts to Pass 1 deadline", async () => {
+    const startedAt = Date.now();
+    const streamImpl = vi.fn(
+      async (): Promise<AsyncIterable<GeminiStreamChunk>> => {
+        return new Promise<AsyncIterable<GeminiStreamChunk>>(() => {
+          // Hang forever so clamped Pass 1 deadline triggers
+        });
+      },
+    );
+
+    await expect(
+      analyzePatchWithGemini({
+        ...geminiBaseOptions,
+        geminiGenerateStreamImpl: streamImpl,
+        totalBudgetMs: 180,
+        refinementTimeoutMs: 90,
+        requestTimeoutMs: 10_000,
+        firstTokenTimeoutMs: 0,
+        idleTimeoutMs: 0,
+        attemptsPerModel: 2,
+        enableSecondPassRefinement: true,
+      }),
+    ).rejects.toThrow(/타임아웃|시간 예산/);
+
+    // Pass 1 deadline should be ~90ms (180ms total - 90ms Pass 2 reserve),
+    // well below totalBudgetMs (180ms) and requestTimeoutMs (10s).
+    const elapsedMs = Date.now() - startedAt;
+    expect(elapsedMs).toBeLessThan(165);
+  });
+
+  it("completes Pass 2 using the reserved budget window after a Pass 1 first-chunk timeout retry", async () => {
+    let pass1Attempts = 0;
+    const fullJson = JSON.stringify(makeValidOpenRouterPatchJson());
+
+    const streamImpl = vi.fn(
+      async (
+        req: GeminiGenerateRequest,
+      ): Promise<AsyncIterable<GeminiStreamChunk>> => {
+        if (req.schemaName === "maple_patch_summary") {
+          pass1Attempts++;
+          if (pass1Attempts === 1) {
+            return new Promise<AsyncIterable<GeminiStreamChunk>>(() => {
+              // First attempt hangs until firstTokenTimeoutMs
+            });
+          }
+          async function* okPass1(): AsyncGenerator<GeminiStreamChunk> {
+            yield {
+              text: fullJson,
+              modelVersion: req.model,
+              usageMetadata: { totalTokenCount: 200 },
+            };
+          }
+          return okPass1();
+        }
+
+        async function* okPass2(): AsyncGenerator<GeminiStreamChunk> {
+          yield {
+            text: JSON.stringify({
+              refinements: [
+                {
+                  id: "item-1",
+                  categories: ["qol"],
+                  baseScore: 77,
+                  warnings: [],
+                  changeType: null,
+                  diff_from_prev: null,
+                },
+              ],
+            }),
+            modelVersion: req.model,
+            usageMetadata: { totalTokenCount: 40 },
+          };
+        }
+        return okPass2();
+      },
+    );
+
+    const result = await analyzePatchWithGemini({
+      ...geminiBaseOptions,
+      geminiGenerateStreamImpl: streamImpl,
+      totalBudgetMs: 400,
+      refinementTimeoutMs: 150,
+      firstTokenTimeoutMs: 40,
+      idleTimeoutMs: 100,
+      requestTimeoutMs: 5_000,
+      enableSecondPassRefinement: true,
+    });
+
+    expect(pass1Attempts).toBe(2);
+    expect(result.llm.refinement?.enabled).toBe(true);
+    expect(result.llm.refinement?.applied).toBe(true);
+    expect(result.patch.items[0].baseScore).toBe(77);
   });
 });
 
