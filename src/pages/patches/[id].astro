@@ -1,6 +1,10 @@
 ---
 import BaseLayout from "@/layouts/BaseLayout.astro";
 import { AxiosPatchFeed } from "@/components/AxiosPatchFeed";
+import {
+  buildPatchDataUrl,
+  projectPatchFeedSummary,
+} from "@/lib/feedSummary";
 import { patchRepository } from "@/lib/repository";
 import { resolvePatchUpdatedAt } from "@/algorithms/revisions";
 import {
@@ -23,6 +27,8 @@ if (!patch) {
   return Astro.redirect("/404");
 }
 
+const feedPatch = projectPatchFeedSummary(patch);
+const detailDataUrl = buildPatchDataUrl(patch.id);
 const lifecycle = resolvePatchLifecycle(patch, patches);
 const activeTestPatch =
   patch.server === "live" ? findActiveTestworldPatch(patches) : null;
@@ -36,8 +42,9 @@ const activeTestPatch =
   updatedAt={resolvePatchUpdatedAt(patch)}
 >
   <AxiosPatchFeed
-    client:load
-    patch={patch}
+    client:idle
+    patch={feedPatch}
+    detailDataUrl={detailDataUrl}
     lifecycle={lifecycle}
     activeTestPatch={activeTestPatch}
   />

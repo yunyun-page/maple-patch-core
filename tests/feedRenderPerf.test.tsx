@@ -9,7 +9,7 @@ import {
 } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PatchSummary } from "@/lib/schema";
+import type { PatchFeedItem, PatchFeedSummary } from "@/lib/feedSummary";
 
 const cardRenderLog: string[] = [];
 const overviewRenderCount = { current: 0 };
@@ -60,7 +60,7 @@ import { AxiosPatchFeed } from "@/components/AxiosPatchFeed";
 import * as StoryItemMod from "@/components/AxiosStoryItem";
 import * as OverviewCardMod from "@/components/PatchOverviewCard";
 
-function makePatch(itemCount = 10): PatchSummary {
+function makePatch(itemCount = 10): PatchFeedSummary {
   return {
     id: "1.2.422-live",
     version: "1.2.422",
@@ -69,7 +69,6 @@ function makePatch(itemCount = 10): PatchSummary {
     publishedAt: "2026-04-16",
     updatedAt: "2026-04-16",
     sourceUrl: "https://maplestory.nexon.com/News/Update/1",
-    previousVersionId: null,
     tldr: ["핵심 요약 1", "핵심 요약 2", "핵심 요약 3"],
     diff_from_prev: [],
     items: Array.from({ length: itemCount }, (_, idx) => ({
@@ -77,11 +76,9 @@ function makePatch(itemCount = 10): PatchSummary {
       title: `패치 항목 ${idx}`,
       summary: `패치 항목 ${idx} 요약 설명입니다.`,
       details: [`세부 내용 ${idx}-1`, `세부 내용 ${idx}-2`],
-      categories: ["qol"],
+      categories: ["qol"] as PatchFeedItem["categories"],
       persona_impacts: [],
       warnings: [],
-      baseScore: 100 - idx,
-      diff_from_prev: null,
     })),
   };
 }
@@ -148,6 +145,8 @@ describe("AxiosPatchFeed scroll, hover, and memoization performance", () => {
       cancelledRafIds.push(id);
       rafQueue.delete(id);
     });
+    // Lazy detail fetch는 이 테스트의 관심사가 아니므로 pending 상태로 고정합니다.
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
 
     // scrollIntoView may not exist in happy-dom
     if (!HTMLElement.prototype.scrollIntoView) {
@@ -168,6 +167,7 @@ describe("AxiosPatchFeed scroll, hover, and memoization performance", () => {
       root.unmount();
     });
     container.remove();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -190,7 +190,10 @@ describe("AxiosPatchFeed scroll, hover, and memoization performance", () => {
     act(() => {
       root.render(
         <Profiler id="AxiosPatchFeed" onRender={onFeedRender}>
-          <AxiosPatchFeed patch={patch} />
+          <AxiosPatchFeed
+            patch={patch}
+            detailDataUrl="/patch-data/test-build/1.2.422-live.json"
+          />
         </Profiler>,
       );
     });
@@ -240,7 +243,10 @@ describe("AxiosPatchFeed scroll, hover, and memoization performance", () => {
     act(() => {
       root.render(
         <Profiler id="AxiosPatchFeed" onRender={onFeedRender}>
-          <AxiosPatchFeed patch={patch} />
+          <AxiosPatchFeed
+            patch={patch}
+            detailDataUrl="/patch-data/test-build/1.2.422-live.json"
+          />
         </Profiler>,
       );
     });
@@ -358,7 +364,10 @@ describe("AxiosPatchFeed scroll, hover, and memoization performance", () => {
   it("re-renders only previously active and newly active AxiosStoryItem cards when selecting a different item", () => {
     const patch = makePatch(10);
     act(() => {
-      root.render(<AxiosPatchFeed patch={patch} />);
+      root.render(<AxiosPatchFeed
+            patch={patch}
+            detailDataUrl="/patch-data/test-build/1.2.422-live.json"
+          />);
     });
 
     // Open split-pane with item-0 active
@@ -386,7 +395,10 @@ describe("AxiosPatchFeed scroll, hover, and memoization performance", () => {
   it("updates scrollTop and data-dragging on slider thumb drag without re-rendering cards", () => {
     const patch = makePatch(10);
     act(() => {
-      root.render(<AxiosPatchFeed patch={patch} />);
+      root.render(<AxiosPatchFeed
+            patch={patch}
+            detailDataUrl="/patch-data/test-build/1.2.422-live.json"
+          />);
     });
 
     act(() => {
@@ -457,7 +469,10 @@ describe("AxiosPatchFeed scroll, hover, and memoization performance", () => {
   it("cancels pending animation frames safely on unmount", () => {
     const patch = makePatch(5);
     act(() => {
-      root.render(<AxiosPatchFeed patch={patch} />);
+      root.render(<AxiosPatchFeed
+            patch={patch}
+            detailDataUrl="/patch-data/test-build/1.2.422-live.json"
+          />);
     });
 
     act(() => {

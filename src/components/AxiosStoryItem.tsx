@@ -9,24 +9,20 @@ import {
   revisionToneClass,
   selectSlimPersonaBadge,
 } from "@/lib/labels";
-import type { ResolvedItemRevision } from "@/algorithms/revisions";
-import type { PatchItem } from "@/lib/schema";
+import type {
+  PatchFeedItem,
+  PatchFeedRevisionBadge,
+} from "@/lib/feedSummary";
 
 interface AxiosStoryItemProps {
-  item: PatchItem;
-  revision?: ResolvedItemRevision | null;
+  item: PatchFeedItem;
+  revision?: PatchFeedRevisionBadge | null;
   isFocused: boolean;
   onOpenDetail: (id: string) => void;
   onRegisterElement?: (id: string, el: HTMLElement | null) => void;
   /** "full" = feed grid card, "slim" = desktop master-detail side list row */
   variant?: "full" | "slim";
 }
-
-const BADGE_CLASS =
-  "inline-flex items-center px-2 py-0.5 rounded-md bg-[var(--pill-bg)] text-xs";
-
-const CHIP_CLASS =
-  "inline-flex items-center px-2 py-0.5 rounded-md border border-[var(--chip-border)] bg-[var(--bg-canvas)] text-xs";
 
 export const AxiosStoryItem = memo(function AxiosStoryItem({
   item,
@@ -37,25 +33,19 @@ export const AxiosStoryItem = memo(function AxiosStoryItem({
   variant = "full",
 }: AxiosStoryItemProps) {
   const isSlim = variant === "slim";
-  const effectiveRevision =
-    revision ??
-    (item.diff_from_prev
-      ? {
-          kind: item.changeType ?? ("modified" as const),
-          dateIso: null,
-          dateShort: null,
-          text: item.diff_from_prev,
-        }
-      : null);
+  const effectiveRevision = revision ?? item.revision ?? null;
+  const details = item.details ?? [];
+  const personaImpacts = item.persona_impacts ?? [];
+  const warnings = item.warnings ?? [];
   const hasMeta =
     Boolean(item.balance_analysis) ||
     Boolean(item.bm_cost_breakdown) ||
     Boolean(item.subtitle) ||
-    item.persona_impacts.length > 0 ||
-    item.warnings.length > 0;
+    personaImpacts.length > 0 ||
+    warnings.length > 0;
 
   const damagePct = item.balance_analysis?.theoretical_damage_delta_pct ?? null;
-  const slimPersona = selectSlimPersonaBadge(item.persona_impacts);
+  const slimPersona = selectSlimPersonaBadge(personaImpacts);
   const primaryPersona = slimPersona.primary;
   const primaryPersonaImp = primaryPersona
     ? IMPACT_LABEL[primaryPersona.impact]
@@ -159,44 +149,35 @@ export const AxiosStoryItem = memo(function AxiosStoryItem({
       }}
       id={`item-${item.id}`}
       data-focused={isFocused ? "true" : "false"}
-      className="axios-article group relative flex flex-col justify-between min-h-[320px] h-full rounded-2xl p-5 sm:p-6 cursor-pointer text-left"
+      className="axios-article group story-card"
     >
       {/* 1. Top Header Bar */}
-      <div className="pb-3 border-b ui-divider flex shrink-0 items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+      <div className="story-head">
+        <div className="story-tags">
           {item.categories.map((cat) => (
-            <span
-              key={cat}
-              className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-[var(--pill-bg)] text-xs font-bold tracking-[-0.01em] text-[var(--pill-ink)]"
-            >
+            <span key={cat} className="story-cat">
               {CATEGORY_LABEL[cat]}
             </span>
           ))}
           {effectiveRevision && (
             <span
-              className={`text-xs font-bold tabular-nums ${revisionToneClass(effectiveRevision.kind)}`}
+              className={`story-rev ${revisionToneClass(effectiveRevision.kind)}`}
             >
               · {effectiveRevision.dateShort ? `${effectiveRevision.dateShort} ` : ""}
               {revisionKindLabel(effectiveRevision.kind)}
             </span>
           )}
         </div>
-        <span
-          aria-hidden="true"
-          className="inline-flex shrink-0 items-center gap-0.5 text-xs font-semibold ui-ink-muted transition-colors group-hover:text-[var(--accent)]"
-        >
+        <span aria-hidden="true" className="story-more">
           <span>자세히 보기</span>
           <span>→</span>
         </span>
       </div>
 
       {/* 2. Headline & Summary — content-sized to avoid clipping critical numbers */}
-      <div className="flex flex-1 flex-col min-h-0">
-        <div className="pt-3.5 pb-3 space-y-1.5">
-          <h2
-            id={`item-title-${item.id}`}
-            className="line-clamp-2 text-[1.125rem] sm:text-[1.1875rem] font-bold leading-[1.38] tracking-[-0.02em] ui-ink ko-heading transition-colors group-hover:text-[var(--accent)]"
-          >
+      <div className="story-body">
+        <div className="story-lead">
+          <h2 id={`item-title-${item.id}`} className="story-title">
             <button
               type="button"
               onClick={() => onOpenDetail(item.id)}
@@ -205,21 +186,16 @@ export const AxiosStoryItem = memo(function AxiosStoryItem({
               {item.title}
             </button>
           </h2>
-          <p className="line-clamp-2 text-[0.9375rem] leading-[1.6] ui-ink-sub ko-wrap">
-            {item.summary}
-          </p>
+          <p className="story-summary">{item.summary}</p>
         </div>
 
         {/* 3. Core Details — wrapped cleanly to 2 lines so numbers & caveats stay readable */}
-        {item.details.length > 0 && (
-          <ul className="border-t ui-divider py-3 space-y-2 text-[0.875rem] leading-[1.58] ui-ink-sub">
-            {item.details.slice(0, 2).map((d, idx) => (
-              <li key={idx} className="flex items-start gap-2">
-                <span
-                  aria-hidden="true"
-                  className="mt-[0.58em] h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent-vivid)]"
-                />
-                <span className="min-w-0 line-clamp-2 ko-wrap">{d}</span>
+        {details.length > 0 && (
+          <ul className="story-bullets">
+            {details.slice(0, 2).map((d, idx) => (
+              <li key={idx} className="story-bullet">
+                <span aria-hidden="true" className="story-dot" />
+                <span className="story-bullet-text">{d}</span>
               </li>
             ))}
           </ul>
@@ -228,12 +204,12 @@ export const AxiosStoryItem = memo(function AxiosStoryItem({
 
       {/* 4. Scannable Metadata (3-tier hierarchy: Sunburst KPI, Persona/Category Pill, Bordered Chip + Warning Strip) */}
       {hasMeta && (
-        <div className="mt-auto shrink-0 border-t ui-divider pt-3 space-y-2 text-[0.8125rem] leading-[1.5]">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="story-meta">
+          <div className="story-meta-row">
             {item.balance_analysis && (
               <>
                 {item.balance_analysis.theoretical_damage_delta_pct !== null && (
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-md border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] text-xs font-bold tabular-nums text-[var(--badge-highlight-ink)]">
+                  <span className="story-badge-num">
                     이론 총딜{" "}
                     {item.balance_analysis.theoretical_damage_delta_pct > 0
                       ? "+"
@@ -242,7 +218,7 @@ export const AxiosStoryItem = memo(function AxiosStoryItem({
                   </span>
                 )}
                 {item.balance_analysis.structural_tags.slice(0, 3).map((tag, i) => (
-                  <span key={i} className={`${CHIP_CLASS} font-medium ui-ink-sub`}>
+                  <span key={i} className="story-badge-tag">
                     {formatStructuralTag(tag)}
                   </span>
                 ))}
@@ -251,10 +227,10 @@ export const AxiosStoryItem = memo(function AxiosStoryItem({
 
             {item.bm_cost_breakdown ? (
               <>
-                <span className="inline-flex items-center px-2 py-0.5 rounded-md border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] text-xs font-bold tabular-nums text-[var(--badge-highlight-ink)]">
+                <span className="story-badge-num">
                   총 {formatKrw(item.bm_cost_breakdown.max_milestone_total)}
                 </span>
-                <span className={`${CHIP_CLASS} tabular-nums ui-ink-sub`}>
+                <span className="story-badge-bm">
                   {formatKrw(item.bm_cost_breakdown.unit_price)} ×{" "}
                   {item.bm_cost_breakdown.max_milestone_count}회 ·{" "}
                   {item.bm_cost_breakdown.maple_point_allowed
@@ -265,19 +241,19 @@ export const AxiosStoryItem = memo(function AxiosStoryItem({
               </>
             ) : (
               item.subtitle && (
-                <span className={`${CHIP_CLASS} min-w-0 max-w-full font-medium ui-ink-sub`}>
+                <span className="story-badge-sub">
                   <span className="min-w-0 truncate">{item.subtitle}</span>
                 </span>
               )
             )}
 
-            {item.persona_impacts.slice(0, 2).map((pi, idx) => {
+            {personaImpacts.slice(0, 2).map((pi, idx) => {
               const imp = IMPACT_LABEL[pi.impact];
               const who = personaWhoLabel(pi);
               return (
                 <span
                   key={idx}
-                  className={`${BADGE_CLASS} min-w-[3.25rem] max-w-full font-bold ${imp.toneClass}`}
+                  className={`story-badge-persona ${imp.toneClass}`}
                 >
                   <span className="min-w-0 truncate">
                     [{imp.label}] <span className="ui-ink font-semibold">{who}</span>
@@ -287,11 +263,11 @@ export const AxiosStoryItem = memo(function AxiosStoryItem({
             })}
           </div>
 
-          {item.warnings.length > 0 && (
-            <div className="flex items-start gap-1.5 rounded-md bg-[var(--bg-inset-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--tone-warning)]">
+          {warnings.length > 0 && (
+            <div className="story-warn">
               <span className="font-bold shrink-0">주의</span>
               <span aria-hidden="true">·</span>
-              <span className="min-w-0 ko-wrap">{item.warnings.join(" · ")}</span>
+              <span className="min-w-0 ko-wrap">{warnings.join(" · ")}</span>
             </div>
           )}
         </div>

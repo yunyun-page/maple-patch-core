@@ -69,7 +69,9 @@ export function formatKrw(amount: number): string {
 }
 
 /** 페르소나 영향의 대상 표기: 직업별 영향이면 직업명을, 아니면 그룹 라벨을 반환합니다. */
-export function personaWhoLabel(pi: PersonaImpact): string {
+export function personaWhoLabel(
+  pi: Pick<PersonaImpact, "group" | "job">,
+): string {
   return pi.group === "job_specific" && pi.job
     ? pi.job
     : PERSONA_GROUP_LABEL[pi.group];
@@ -82,18 +84,22 @@ const IMPACT_SEVERITY_RANK: Record<PersonaImpact["impact"], number> = {
   neutral: 3,
 };
 
-export interface SlimPersonaBadgeSummary {
-  primary: PersonaImpact | null;
+export type PersonaBadgeInput = Pick<PersonaImpact, "group" | "job" | "impact">;
+
+export interface SlimPersonaBadgeSummary<
+  T extends PersonaBadgeInput = PersonaImpact,
+> {
+  primary: T | null;
   extraCount: number;
   hiddenHasNerf: boolean;
   hiddenHasMixed: boolean;
   overflowToneClass: string;
   summaryText: string;
-  orderedImpacts: PersonaImpact[];
+  orderedImpacts: T[];
 }
 
 /** 페르소나 영향 1건을 `[영향] 대상` 형식의 평문 배지 문자열로 변환합니다. */
-export function formatPersonaBadgeText(pi: PersonaImpact): string {
+export function formatPersonaBadgeText(pi: PersonaBadgeInput): string {
   return `[${IMPACT_LABEL[pi.impact].label}] ${personaWhoLabel(pi)}`;
 }
 
@@ -102,10 +108,12 @@ export function formatPersonaBadgeText(pi: PersonaImpact): string {
  * 심각도 순(nerf > mixed > buff > neutral)으로 정렬하되 동률은 원본 순서를 유지합니다.
  * preferredGroup이 주어지면 해당 그룹을 우선 배치합니다.
  */
-export function selectSlimPersonaBadge(
-  impacts: readonly PersonaImpact[],
+export function selectSlimPersonaBadge<
+  T extends PersonaBadgeInput = PersonaImpact,
+>(
+  impacts: readonly T[],
   preferredGroup?: PersonaGroup | null,
-): SlimPersonaBadgeSummary {
+): SlimPersonaBadgeSummary<T> {
   if (impacts.length === 0) {
     return {
       primary: null,

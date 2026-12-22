@@ -225,6 +225,42 @@ describe("Cloudflare Worker (/version.json, asset caching, security headers)", (
       );
     }
   });
+
+  it("caches build-scoped /patch-data/ JSON assets immutably for one year", async () => {
+    const { env } = createMockEnv();
+    const res = await worker.fetch(
+      new Request(
+        "https://maplepatch.yunyun.page/patch-data/abc123/1.2.421-live.json",
+      ),
+      env,
+    );
+    expect(res.headers.get("Cache-Control")).toBe(
+      "public, max-age=31536000, immutable",
+    );
+    expect(res.headers.get("Content-Security-Policy")).toBe(
+      CONTENT_SECURITY_POLICY,
+    );
+  });
+
+  it("does not cache non-OK /patch-data/ responses as immutable", async () => {
+    const assetsFetch = vi.fn(async () =>
+      new Response("<html>not found</html>", {
+        status: 404,
+        headers: { "Content-Type": "text/html; charset=utf-8" },
+      }),
+    );
+    const env = { ASSETS: { fetch: assetsFetch } } as unknown as Parameters<
+      typeof worker.fetch
+    >[1];
+    const res = await worker.fetch(
+      new Request(
+        "https://maplepatch.yunyun.page/patch-data/abc123/missing.json",
+      ),
+      env,
+    );
+    expect(res.status).toBe(404);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+  });
 });
 
 describe("build-time CSP hash synchronization helpers", () => {

@@ -5,7 +5,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { PatchOverviewCard } from "@/components/PatchOverviewCard";
 import { PatchSearchInput } from "@/components/PatchSearchInput";
-import type { PatchIndexEntry, PatchSummary } from "@/lib/schema";
+import type { PatchFeedSummary } from "@/lib/feedSummary";
+import type { PatchIndexEntry } from "@/lib/schema";
 
 interface Rgb {
   r: number;
@@ -144,14 +145,13 @@ describe("Semantic --border-control token and WCAG 2.2 SC 1.4.11 contrast", () =
   });
 
   it("applies --border-control on PatchOverviewCard active test-server link chip", () => {
-    const patch: PatchSummary = {
+    const patch: PatchFeedSummary = {
       id: "live-1.2.415",
       server: "live",
       version: "1.2.415",
       title: "테스트 패치",
       publishedAt: "2026-04-01",
       updatedAt: "2026-04-01",
-      previousVersionId: null,
       sourceUrl: "https://maplestory.nexon.com/News/Update/1",
       tldr: ["요약 1", "요약 2", "요약 3"],
       items: [],
@@ -170,10 +170,8 @@ describe("Semantic --border-control token and WCAG 2.2 SC 1.4.11 contrast", () =
     const html = renderToStaticMarkup(
       createElement(PatchOverviewCard, {
         patch,
-        fallbackYear: "2026",
         activeTestPatch,
         isFocused: false,
-        onHoverChange: () => {},
         onOpen: () => {},
       }),
     );
