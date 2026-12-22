@@ -32,7 +32,7 @@ import { PatchSearchInput } from "./PatchSearchInput";
 import { ModalDialogShell, type ModalSlideData } from "./ModalDialogShell";
 import { buildPatchDetailSlide } from "./PatchDetailModal";
 import { buildPatchOverviewSlide } from "./PatchOverviewModal";
-import { RailScrollSlider, useScrollIndicator } from "./RailScrollSlider";
+import { RailScrollSlider } from "./RailScrollSlider";
 
 type FeedSlide = { type: "overview" } | { type: "item"; id: string };
 type FeedItem = PatchSummary["items"][number];
@@ -93,8 +93,10 @@ export function AxiosPatchFeed({
 }: AxiosPatchFeedProps) {
   const [category, setCategory] = useState<CategoryFilter>("all");
   const [query, setQuery] = useState("");
-  const hasQuery = tokenizeSearchQuery(query).length > 0;
-  const [hoveredItemId, setHoveredItemId] = useState<string | null>(null);
+  const hasQuery = useMemo(
+    () => tokenizeSearchQuery(query).length > 0,
+    [query],
+  );
   const [expandedItemId, setExpandedItemId] = useState<string | null>(null);
   const [overviewOpen, setOverviewOpen] = useState(false);
   const isDesktop = useMediaQuery(LG_MEDIA_QUERY);
@@ -130,7 +132,7 @@ export function AxiosPatchFeed({
   );
 
   const activeItemId =
-    expandedItemId ?? (overviewOpen ? "__overview__" : hoveredItemId);
+    expandedItemId ?? (overviewOpen ? "__overview__" : null);
 
   const sortedAll = useMemo(() => rankPatchItems(patch.items), [patch.items]);
 
@@ -227,7 +229,6 @@ export function AxiosPatchFeed({
     if (typeof document === "undefined") return;
     if (isMobileModalOpen) {
       document.documentElement.setAttribute("data-modal-open", "true");
-      setHoveredItemId(null);
       closeHeaderMenus();
     } else {
       document.documentElement.removeAttribute("data-modal-open");
@@ -257,7 +258,6 @@ export function AxiosPatchFeed({
     const closingItemId = expandedItemId;
     setOverviewOpen(false);
     setExpandedItemId(null);
-    setHoveredItemId(null);
     // Desktop pane: return focus to the originating grid trigger once it remounts.
     if (isDesktop && (closingOverview || closingItemId)) {
       window.requestAnimationFrame(() => {
@@ -317,7 +317,6 @@ export function AxiosPatchFeed({
   const handleCategoryChange = useCallback(
     (next: CategoryFilter) => {
       setCategory(next);
-      setHoveredItemId(null);
 
       // Idle (nothing selected) or mobile: category change only, as before.
       if (!isDesktopDetailOpen) return;
@@ -339,7 +338,6 @@ export function AxiosPatchFeed({
   const handleQueryChange = useCallback(
     (nextQuery: string) => {
       setQuery(nextQuery);
-      setHoveredItemId(null);
 
       // Idle (nothing selected) or mobile: query change only, as before.
       if (!isDesktopDetailOpen) return;
@@ -362,9 +360,13 @@ export function AxiosPatchFeed({
     ],
   );
 
-  const handleSelectFromOverview = useCallback((itemId: string) => {
+  const handleOpenItem = useCallback((itemId: string) => {
     setOverviewOpen(false);
     setExpandedItemId(itemId);
+  }, []);
+
+  const handleOpenOverview = useCallback(() => {
+    setOverviewOpen(true);
   }, []);
 
   const buildSlideAt = useCallback(
@@ -375,7 +377,7 @@ export function AxiosPatchFeed({
         return buildPatchOverviewSlide(
           patch,
           sortedAll,
-          handleSelectFromOverview,
+          handleOpenItem,
           revisionMap,
           lifecycle,
         );
@@ -385,7 +387,7 @@ export function AxiosPatchFeed({
         ? buildPatchDetailSlide(item, revisionMap.get(item.id) ?? null)
         : null;
     },
-    [slides, patch, sortedAll, handleSelectFromOverview, itemMap, revisionMap, lifecycle],
+    [slides, patch, sortedAll, handleOpenItem, itemMap, revisionMap, lifecycle],
   );
 
   const currentSlide = useMemo(
@@ -505,17 +507,6 @@ export function AxiosPatchFeed({
     }
   }, [patch.id, itemMap, filterByCategory, sortedAll, searchIndex, categoryCounts]);
 
-  const { metrics: railMetrics, sync: syncRailMetrics } = useScrollIndicator(
-    railScrollRef,
-    isDesktopDetailOpen,
-    slides.length,
-  );
-  const { metrics: detailMetrics, sync: syncDetailMetrics } = useScrollIndicator(
-    detailScrollRef,
-    isDesktopDetailOpen,
-    currentSlide?.key ?? "",
-  );
-
   // Desktop inline pane: reset its own scroll position on slide change.
   useEffect(() => {
     if (isDesktopDetailOpen && detailScrollRef.current) {
@@ -525,9 +516,8 @@ export function AxiosPatchFeed({
       } else {
         detailScrollRef.current.scrollTop = 0;
       }
-      syncDetailMetrics();
     }
-  }, [isDesktopDetailOpen, currentSlide?.key, syncDetailMetrics]);
+  }, [isDesktopDetailOpen, currentSlide?.key]);
 
   // Desktop inline pane: sync #detail-rail-list scroll-padding-top to the sticky
   // active row height so keyboard focus never lands obscured beneath it (WCAG 2.4.11 / C43).
@@ -849,7 +839,7 @@ export function AxiosPatchFeed({
                 <div className="pointer-events-auto absolute -left-3 top-0 bottom-0 flex w-3">
                   <RailScrollSlider
                     scrollRef={railScrollRef}
-                    metrics={railMetrics}
+                    resetKey={slides.length}
                     ariaLabel="패치 항목 목록 스크롤"
                     controlsId="detail-rail-list"
                     className="rail-slider-edge-right"
@@ -858,36 +848,27 @@ export function AxiosPatchFeed({
                 <div
                   id="detail-rail-list"
                   ref={railScrollRef}
-                  onScroll={syncRailMetrics}
-                  data-fade-top={railMetrics.fadeTop ? "true" : "false"}
-                  data-fade-bottom={railMetrics.fadeBottom ? "true" : "false"}
                   className="rail-list-fade modal-scroll-hidden min-h-0 flex-1 overflow-y-auto overscroll-contain [scroll-behavior:auto]"
                 >
-                <div className="pb-12">
-                  {slides.map((slide) => {
-                    if (slide.type === "overview") return null;
-                    const slimItem = itemMap.get(slide.id);
-                    if (!slimItem) return null;
-                    return (
-                      <AxiosStoryItem
-                        key={slimItem.id}
-                        variant="slim"
-                        item={slimItem}
-                        revision={revisionMap.get(slimItem.id) ?? null}
-                        isFocused={expandedItemId === slimItem.id}
-                        onHoverChange={(hovered) => {
-                          setHoveredItemId(hovered ? slimItem.id : null);
-                        }}
-                        onOpenDetail={() => {
-                          setOverviewOpen(false);
-                          setExpandedItemId(slimItem.id);
-                        }}
-                        onRegisterElement={registerSlimElement}
-                      />
-                    );
-                  })}
+                  <div className="pb-12">
+                    {slides.map((slide) => {
+                      if (slide.type === "overview") return null;
+                      const slimItem = itemMap.get(slide.id);
+                      if (!slimItem) return null;
+                      return (
+                        <AxiosStoryItem
+                          key={slimItem.id}
+                          variant="slim"
+                          item={slimItem}
+                          revision={revisionMap.get(slimItem.id) ?? null}
+                          isFocused={expandedItemId === slimItem.id}
+                          onOpenDetail={handleOpenItem}
+                          onRegisterElement={registerSlimElement}
+                        />
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
               </div>
             </div>
           </aside>
@@ -899,10 +880,6 @@ export function AxiosPatchFeed({
                 id="detail-body-scroll"
                 ref={detailScrollRef}
                 labelledBy={currentSlide.labelledBy}
-                hasOverflow={detailMetrics.visible}
-                onScroll={syncDetailMetrics}
-                data-fade-top={detailMetrics.fadeTop ? "true" : "false"}
-                data-fade-bottom={detailMetrics.fadeBottom ? "true" : "false"}
                 className="rail-scroll-mask modal-scroll-hidden min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-xl [scroll-behavior:auto]"
               >
                 <div className="min-w-0 pb-12">
@@ -925,7 +902,7 @@ export function AxiosPatchFeed({
             <div className="pointer-events-auto absolute -right-3 top-0 bottom-0 flex w-3">
               <RailScrollSlider
                 scrollRef={detailScrollRef}
-                metrics={detailMetrics}
+                resetKey={currentSlide.key}
                 ariaLabel="상세 내용 스크롤"
                 controlsId="detail-body-scroll"
                 className="rail-slider-edge-left"
@@ -943,12 +920,7 @@ export function AxiosPatchFeed({
               lifecycle={lifecycle}
               activeTestPatch={activeTestPatch}
               isFocused={overviewOpen || activeItemId === "__overview__"}
-              onHoverChange={(hovered) => {
-                setHoveredItemId(hovered ? "__overview__" : null);
-              }}
-              onOpen={() => {
-                setOverviewOpen(true);
-              }}
+              onOpen={handleOpenOverview}
             />
           )}
 
@@ -979,12 +951,7 @@ export function AxiosPatchFeed({
                   item={item}
                   revision={revisionMap.get(item.id) ?? null}
                   isFocused={activeItemId === item.id}
-                  onHoverChange={(hovered) => {
-                    setHoveredItemId(hovered ? item.id : null);
-                  }}
-                  onOpenDetail={() => {
-                    setExpandedItemId(item.id);
-                  }}
+                  onOpenDetail={handleOpenItem}
                 />
               ))
             )}

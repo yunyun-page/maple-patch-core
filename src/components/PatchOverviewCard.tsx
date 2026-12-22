@@ -1,3 +1,4 @@
+import { memo } from "react";
 import {
   formatDiffCategoryLabel,
   revisionKindLabel,
@@ -13,17 +14,15 @@ interface PatchOverviewCardProps {
   lifecycle?: PatchLifecycleInfo;
   activeTestPatch?: PatchIndexEntry | null;
   isFocused: boolean;
-  onHoverChange: (hovered: boolean) => void;
   onOpen: () => void;
 }
 
-export function PatchOverviewCard({
+export const PatchOverviewCard = memo(function PatchOverviewCard({
   patch,
   fallbackYear,
   lifecycle,
   activeTestPatch,
   isFocused,
-  onHoverChange,
   onOpen,
 }: PatchOverviewCardProps) {
   const statusToneClass =
@@ -35,12 +34,6 @@ export function PatchOverviewCard({
   return (
     <article
       data-focused={isFocused ? "true" : "false"}
-      onPointerEnter={(e) => {
-        if (e.pointerType === "mouse") onHoverChange(true);
-      }}
-      onPointerLeave={(e) => {
-        if (e.pointerType === "mouse") onHoverChange(false);
-      }}
       className="axios-article group relative overflow-hidden rounded-2xl cursor-pointer text-left"
     >
       <div className="halftone-strip bg-[var(--bg-inset-soft)] px-5 sm:px-6 py-3.5 border-b ui-divider flex flex-wrap items-center justify-between gap-2">
@@ -132,4 +125,4 @@ export function PatchOverviewCard({
       )}
     </article>
   );
-}
+});

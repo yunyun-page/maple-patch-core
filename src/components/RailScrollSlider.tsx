@@ -8,42 +8,53 @@ import {
 } from "react";
 
 export interface ScrollIndicatorMetrics {
-  visible: boolean;
   topPct: number;
   heightPct: number;
-  ratio: number;
-  fadeTop: boolean;
-  fadeBottom: boolean;
+  ariaValueNow: number;
 }
 
-const HIDDEN_METRICS: ScrollIndicatorMetrics = {
-  visible: false,
+const DEFAULT_METRICS: ScrollIndicatorMetrics = {
   topPct: 0,
   heightPct: 100,
-  ratio: 0,
-  fadeTop: false,
-  fadeBottom: false,
+  ariaValueNow: 0,
 };
+
+function setAttributeIfChanged(el: Element, name: string, value: string) {
+  if (el.getAttribute(name) !== value) {
+    el.setAttribute(name, value);
+  }
+}
 
 export function useScrollIndicator(
   scrollRef: RefObject<HTMLDivElement | null>,
-  enabled: boolean,
-  resetKey: string | number,
+  trackRef: RefObject<HTMLDivElement | null>,
+  thumbRef: RefObject<HTMLDivElement | null>,
+  resetKey: string | number = "",
 ) {
-  const [metrics, setMetrics] = useState<ScrollIndicatorMetrics>(HIDDEN_METRICS);
+  const [visible, setVisible] = useState(false);
+  const visibleRef = useRef(false);
+  const rafIdRef = useRef<number | null>(null);
+  const lastMetricsRef = useRef<ScrollIndicatorMetrics>(DEFAULT_METRICS);
 
-  const sync = useCallback(() => {
+  const syncNow = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
+
     const { scrollTop, scrollHeight, clientHeight } = el;
     const maxScroll = scrollHeight - clientHeight;
     const remainingBottom = scrollHeight - scrollTop - clientHeight;
+
     if (maxScroll <= 2) {
-      setMetrics((prev) =>
-        prev.visible || prev.fadeTop || prev.fadeBottom ? HIDDEN_METRICS : prev,
-      );
+      setAttributeIfChanged(el, "data-fade-top", "false");
+      setAttributeIfChanged(el, "data-fade-bottom", "false");
+      lastMetricsRef.current = DEFAULT_METRICS;
+      if (visibleRef.current) {
+        visibleRef.current = false;
+        setVisible(false);
+      }
       return;
     }
+
     const heightPct = Math.max(
       12,
       Math.min(88, (clientHeight / scrollHeight) * 100),
@@ -52,41 +63,74 @@ export function useScrollIndicator(
     const topPct = ratio * (100 - heightPct);
     const fadeTop = scrollTop > 2;
     const fadeBottom = remainingBottom > 2;
-    setMetrics({
-      visible: true,
-      topPct,
-      heightPct,
-      ratio,
-      fadeTop,
-      fadeBottom,
+    const ariaValueNow = Math.round(ratio * 100);
+
+    setAttributeIfChanged(el, "data-fade-top", fadeTop ? "true" : "false");
+    setAttributeIfChanged(
+      el,
+      "data-fade-bottom",
+      fadeBottom ? "true" : "false",
+    );
+
+    lastMetricsRef.current = { topPct, heightPct, ariaValueNow };
+
+    const track = trackRef.current;
+    if (track) {
+      setAttributeIfChanged(track, "aria-valuenow", String(ariaValueNow));
+    }
+
+    const thumb = thumbRef.current;
+    if (thumb) {
+      thumb.style.height = `${heightPct}%`;
+      thumb.style.top = `${topPct}%`;
+    }
+
+    if (!visibleRef.current) {
+      visibleRef.current = true;
+      setVisible(true);
+    }
+  }, [scrollRef, trackRef, thumbRef]);
+
+  const scheduleSync = useCallback(() => {
+    if (rafIdRef.current !== null) return;
+    rafIdRef.current = window.requestAnimationFrame(() => {
+      rafIdRef.current = null;
+      syncNow();
     });
-  }, [scrollRef]);
+  }, [syncNow]);
 
   useEffect(() => {
-    if (!enabled) return;
-    sync();
-    const rafId = window.requestAnimationFrame(() => sync());
     const el = scrollRef.current;
-    if (!el || typeof ResizeObserver === "undefined") {
-      return () => window.cancelAnimationFrame(rafId);
-    }
-    const ro = new ResizeObserver(() => sync());
-    ro.observe(el);
-    if (el.firstElementChild) {
-      ro.observe(el.firstElementChild);
-    }
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      ro.disconnect();
-    };
-  }, [enabled, resetKey, sync, scrollRef]);
+    if (!el) return;
 
-  return { metrics, sync };
+    scheduleSync();
+    el.addEventListener("scroll", scheduleSync, { passive: true });
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => scheduleSync());
+      ro.observe(el);
+      if (el.firstElementChild) {
+        ro.observe(el.firstElementChild);
+      }
+    }
+
+    return () => {
+      el.removeEventListener("scroll", scheduleSync);
+      ro?.disconnect();
+      if (rafIdRef.current !== null) {
+        window.cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+    };
+  }, [scrollRef, resetKey, scheduleSync]);
+
+  return { visible, lastMetricsRef, scheduleSync };
 }
 
 interface RailScrollSliderProps {
   scrollRef: RefObject<HTMLDivElement | null>;
-  metrics: ScrollIndicatorMetrics;
+  resetKey?: string | number;
   ariaLabel: string;
   controlsId: string;
   className?: string;
@@ -94,14 +138,22 @@ interface RailScrollSliderProps {
 
 export function RailScrollSlider({
   scrollRef,
-  metrics,
+  resetKey = "",
   ariaLabel,
   controlsId,
   className,
 }: RailScrollSliderProps) {
   const trackRef = useRef<HTMLDivElement>(null);
+  const thumbRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
   const [dragging, setDragging] = useState(false);
+
+  const { visible, lastMetricsRef, scheduleSync } = useScrollIndicator(
+    scrollRef,
+    trackRef,
+    thumbRef,
+    resetKey,
+  );
 
   const scrollToClientY = useCallback(
     (clientY: number) => {
@@ -124,8 +176,9 @@ export function RailScrollSlider({
         Math.min(usable, clientY - rect.top - thumbPx / 2),
       );
       scroller.scrollTop = (clampedTop / usable) * maxScroll;
+      scheduleSync();
     },
-    [scrollRef],
+    [scrollRef, scheduleSync],
   );
 
   const handlePointerDown = useCallback(
@@ -159,7 +212,9 @@ export function RailScrollSlider({
     [],
   );
 
-  if (!metrics.visible) return null;
+  if (!visible) return null;
+
+  const { topPct, heightPct, ariaValueNow } = lastMetricsRef.current;
 
   return (
     <div
@@ -170,7 +225,7 @@ export function RailScrollSlider({
       aria-orientation="vertical"
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-valuenow={Math.round(metrics.ratio * 100)}
+      aria-valuenow={ariaValueNow}
       data-dragging={dragging ? "true" : "false"}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
@@ -180,10 +235,11 @@ export function RailScrollSlider({
     >
       <div className="rail-slider-line" aria-hidden="true" />
       <div
+        ref={thumbRef}
         className="rail-slider-thumb"
         style={{
-          height: `${metrics.heightPct}%`,
-          top: `${metrics.topPct}%`,
+          height: `${heightPct}%`,
+          top: `${topPct}%`,
         }}
       />
     </div>

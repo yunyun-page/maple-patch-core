@@ -580,6 +580,7 @@
 
   .axios-article:hover {
     border-color: var(--accent-vivid);
+    box-shadow: 0 0 0 1px var(--accent-vivid), 0 8px 24px -10px var(--accent-glow);
   }
 }
 

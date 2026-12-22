@@ -1,3 +1,4 @@
+import { memo } from "react";
 import {
   CATEGORY_LABEL,
   IMPACT_LABEL,
@@ -15,8 +16,7 @@ interface AxiosStoryItemProps {
   item: PatchItem;
   revision?: ResolvedItemRevision | null;
   isFocused: boolean;
-  onHoverChange: (hovered: boolean) => void;
-  onOpenDetail: () => void;
+  onOpenDetail: (id: string) => void;
   onRegisterElement?: (id: string, el: HTMLElement | null) => void;
   /** "full" = feed grid card, "slim" = desktop master-detail side list row */
   variant?: "full" | "slim";
@@ -28,11 +28,10 @@ const BADGE_CLASS =
 const CHIP_CLASS =
   "inline-flex items-center px-2 py-0.5 rounded-md border border-[var(--chip-border)] bg-[var(--bg-canvas)] text-xs";
 
-export function AxiosStoryItem({
+export const AxiosStoryItem = memo(function AxiosStoryItem({
   item,
   revision,
   isFocused,
-  onHoverChange,
   onOpenDetail,
   onRegisterElement,
   variant = "full",
@@ -72,13 +71,7 @@ export function AxiosStoryItem({
         id={`item-slim-${item.id}`}
         data-focused={isFocused ? "true" : "false"}
         aria-current={isFocused ? "true" : undefined}
-        onPointerEnter={(e) => {
-          if (e.pointerType === "mouse") onHoverChange(true);
-        }}
-        onPointerLeave={(e) => {
-          if (e.pointerType === "mouse") onHoverChange(false);
-        }}
-        onClick={onOpenDetail}
+        onClick={() => onOpenDetail(item.id)}
         className={`group relative flex min-h-[68px] w-full cursor-pointer flex-col justify-between overflow-hidden rounded-none pl-3 pr-4 py-2.5 text-left ${
           isFocused ? "rail-card-active" : "rail-card"
         }`}
@@ -166,12 +159,6 @@ export function AxiosStoryItem({
       }}
       id={`item-${item.id}`}
       data-focused={isFocused ? "true" : "false"}
-      onPointerEnter={(e) => {
-        if (e.pointerType === "mouse") onHoverChange(true);
-      }}
-      onPointerLeave={(e) => {
-        if (e.pointerType === "mouse") onHoverChange(false);
-      }}
       className="axios-article group relative flex flex-col justify-between min-h-[320px] h-full rounded-2xl p-5 sm:p-6 cursor-pointer text-left"
     >
       {/* 1. Top Header Bar */}
@@ -212,7 +199,7 @@ export function AxiosStoryItem({
           >
             <button
               type="button"
-              onClick={onOpenDetail}
+              onClick={() => onOpenDetail(item.id)}
               className="card-open-trigger inline text-left"
             >
               {item.title}
@@ -311,4 +298,4 @@ export function AxiosStoryItem({
       )}
     </article>
   );
-}
+});
