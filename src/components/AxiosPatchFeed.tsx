@@ -24,6 +24,7 @@ import {
   consumeFeedViewState,
   saveFeedViewState,
 } from "@/lib/viewStateRestore";
+import { syncRailStickyOffset } from "@/lib/railStickyOffset";
 import type { PatchIndexEntry, PatchSummary } from "@/lib/schema";
 import { closeHeaderMenus } from "@/scripts/headerMenus";
 import { AccessibleScrollPane } from "./AccessibleScrollPane";
@@ -46,6 +47,49 @@ interface AxiosPatchFeedProps {
   patch: PatchSummary;
   lifecycle?: PatchLifecycleInfo;
   activeTestPatch?: PatchIndexEntry | null;
+}
+
+export interface SearchShortcutEventLike {
+  key: string;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+  isComposing?: boolean;
+  target:
+    | EventTarget
+    | { tagName?: string; isContentEditable?: boolean }
+    | null;
+}
+
+export function isSearchShortcutEvent(
+  e: SearchShortcutEventLike,
+  isMobileModalOpen: boolean,
+): boolean {
+  if (
+    isMobileModalOpen ||
+    e.isComposing ||
+    !(e.ctrlKey || e.metaKey) ||
+    e.altKey ||
+    e.shiftKey ||
+    e.key.toLowerCase() !== "k"
+  ) {
+    return false;
+  }
+  const target = e.target as {
+    tagName?: string;
+    isContentEditable?: boolean;
+  } | null;
+  if (
+    target &&
+    (target.tagName === "INPUT" ||
+      target.tagName === "TEXTAREA" ||
+      target.tagName === "SELECT" ||
+      target.isContentEditable)
+  ) {
+    return false;
+  }
+  return true;
 }
 
 export function AxiosPatchFeed({
@@ -224,11 +268,19 @@ export function AxiosPatchFeed({
     // Desktop pane: return focus to the originating grid trigger once it remounts.
     if (isDesktop && (closingOverview || closingItemId)) {
       window.requestAnimationFrame(() => {
-        const target = closingOverview
+        const container = closingOverview
           ? document.getElementById("patch-overview-open-btn")
           : closingItemId
-            ? document.getElementById(`item-${closingItemId}`)
+            ? (document.getElementById(`item-${closingItemId}`) ??
+              document.getElementById(`item-slim-${closingItemId}`))
             : null;
+        const target =
+          container instanceof HTMLButtonElement
+            ? container
+            : (container?.querySelector<HTMLButtonElement>(
+                "button.card-open-trigger",
+              ) ??
+              null);
         const focusTarget = target ?? document.getElementById("main-content");
         focusTarget?.focus({ preventScroll: true });
       });
@@ -471,6 +523,16 @@ export function AxiosPatchFeed({
     }
   }, [isDesktopDetailOpen, currentSlide?.key, syncDetailMetrics]);
 
+  // Desktop inline pane: sync #detail-rail-list scroll-padding-top to the sticky
+  // active row height so keyboard focus never lands obscured beneath it (WCAG 2.4.11 / C43).
+  useEffect(() => {
+    const activeEl =
+      isDesktopDetailOpen && !overviewOpen && expandedItemId
+        ? (slimRefs.current.get(expandedItemId) ?? null)
+        : null;
+    return syncRailStickyOffset(railScrollRef.current, activeEl);
+  }, [isDesktopDetailOpen, overviewOpen, expandedItemId, currentSlideIndex]);
+
   // Desktop inline pane: keep the active slim row visible in the side list.
   useEffect(() => {
     if (!isDesktopDetailOpen) return;
@@ -529,28 +591,11 @@ export function AxiosPatchFeed({
     handleCloseModal,
   ]);
 
-  // "/" focuses the search box (unless already typing, composing IME, or
-  // the mobile deck modal owns the screen with an inert background).
+  // Ctrl+K / Cmd+K focuses the search box (unless already typing, composing IME,
+  // or the mobile deck modal owns the screen with an inert background).
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (
-        e.key !== "/" ||
-        e.ctrlKey ||
-        e.metaKey ||
-        e.altKey ||
-        e.isComposing ||
-        isMobileModalOpen
-      ) {
-        return;
-      }
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.isContentEditable)
-      ) {
+      if (!isSearchShortcutEvent(e, isMobileModalOpen)) {
         return;
       }
       e.preventDefault();
@@ -677,7 +722,7 @@ export function AxiosPatchFeed({
                     href={notice.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--line)] bg-[var(--bg-surface)] hover:border-[var(--accent-vivid)] hover:text-[var(--accent)] text-xs font-medium ui-ink-sub shrink-0 transition-colors"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--border-control)] bg-[var(--bg-surface)] hover:border-[var(--accent-vivid)] hover:text-[var(--accent)] text-xs font-medium ui-ink-sub shrink-0 transition-colors"
                     title={notice.title}
                   >
                     {notice.title} ↗
@@ -706,7 +751,7 @@ export function AxiosPatchFeed({
               inputRef={searchInputRef}
             />
             <div
-              className="hidden lg:inline-flex h-9 items-center rounded-lg border border-[var(--line)] bg-[var(--bg-inset-soft)] p-0.5 shrink-0"
+              className="hidden lg:inline-flex h-9 items-center rounded-lg border border-[var(--border-control)] bg-[var(--bg-inset-soft)] p-0.5 shrink-0"
               role="group"
               aria-label="보기 방식 전환"
             >

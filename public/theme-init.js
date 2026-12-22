@@ -14,4 +14,16 @@
     var tc = document.getElementById("meta-theme-color");
     if (tc) tc.setAttribute("content", isDark ? "#0E0E0E" : "#FFF4E0");
   } catch (e) {}
+
+  var fontLink = document.getElementById("pretendard-stylesheet");
+  if (fontLink) {
+    var enableFont = function () {
+      fontLink.media = "all";
+    };
+    if (fontLink.sheet) {
+      enableFont();
+    } else {
+      fontLink.addEventListener("load", enableFont, { once: true });
+    }
+  }
 })();

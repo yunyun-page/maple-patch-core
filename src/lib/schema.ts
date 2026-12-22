@@ -4,6 +4,29 @@ import { ISO_DATE_RE, SAFE_ID_RE, VERSION_RE } from "./safeId";
 const SafeIdSchema = z.string().regex(SAFE_ID_RE, "invalid safe id");
 const SafeDateSchema = z.string().regex(ISO_DATE_RE, "invalid YYYY-MM-DD date");
 
+export const ALLOWED_NEXON_NOTICE_HOST = "maplestory.nexon.com";
+
+export function isAllowedNexonNoticeUrl(value: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return false;
+  }
+  return (
+    parsed.protocol === "https:" &&
+    parsed.hostname.toLowerCase() === ALLOWED_NEXON_NOTICE_HOST &&
+    parsed.username === "" &&
+    parsed.password === "" &&
+    parsed.port === ""
+  );
+}
+
+const NexonNoticeUrlSchema = z
+  .string()
+  .max(2000)
+  .refine(isAllowedNexonNoticeUrl, "https://maplestory.nexon.com URL only");
+
 export const PersonaGroupSchema = z.enum([
   "all",
   "single_world",
@@ -103,17 +126,12 @@ export const PatchSummarySchema = z.object({
   publishedAt: SafeDateSchema,
   updatedAt: SafeDateSchema,
   periodEnd: SafeDateSchema.optional(),
-  sourceUrl: z
-    .string()
-    .refine((v) => /^https?:\/\//i.test(v), "http/https URL only"),
+  sourceUrl: NexonNoticeUrlSchema,
   sourceNotices: z
     .array(
       z.object({
         title: z.string().max(500),
-        url: z
-          .string()
-          .max(2000)
-          .refine((value) => /^https?:\/\//i.test(value), "http/https URL only"),
+        url: NexonNoticeUrlSchema,
       }),
     )
     .max(20)

@@ -34,6 +34,17 @@ const STRUCTURAL_TAG_LINE = BALANCE_STRUCTURAL_TAG_GUIDE.join(", ");
 
 const CATEGORY_ENUM = CATEGORY_CLASSIFICATION_RULES.map((r) => r.category);
 
+const PERSONA_GROUP_ENUM = [
+  "all",
+  "single_world",
+  "multi_world_boss",
+  "low_spec",
+  "mid_spec",
+  "high_spec",
+  "cosmetic",
+  "job_specific",
+];
+
 export const SYSTEM_PROMPT = `당신은 메이플스토리 공식 패치노트를 사실 기반으로 간결하게 구조화하는 '멮패치핵심' 분석가입니다.
 과장된 표현("긴급", "경보", "떡상", "논란 예상", "호평 예상", "역대급" 등)을 일절 사용하지 말고, 담백하고 정확한 한국어 개조식으로 정리하세요.
 
@@ -642,7 +653,7 @@ export const PATCH_SUMMARY_JSON_SCHEMA: Record<string, unknown> = {
 };
 
 export const REFINEMENT_SYSTEM_PROMPT = `당신은 '멮패치핵심'의 2차 분류·채점·규칙 보정 검수관입니다.
-1차 AI가 원문에서 추출한 패치 항목 목록을 전체적으로 검토하여, 원문 사실은 건드리지 않고 각 항목의 카테고리(categories), 기본 중요도(baseScore), 주의 조건(warnings), 사후 수정 연결(changeType, diff_from_prev)만 규칙에 맞게 정밀 보정하세요.
+1차 AI가 원문에서 추출한 패치 항목 목록을 전체적으로 검토하여, 원문 사실은 건드리지 않고 각 항목의 카테고리(categories), 기본 중요도(baseScore), 대상별 영향(persona_impacts), 주의 조건(warnings), 사후 수정 연결(changeType, diff_from_prev)만 규칙에 맞게 정밀 보정하세요.
 
 ## 카테고리 분류 기준 (12종 — 다중 태그 허용, archive는 단독 사용)
 ${CATEGORY_GUIDE_LINES}
@@ -658,9 +669,14 @@ ${IMPORTANCE_TIER_LINES}
    - 일반 직업 스킬 밸런스 패치에 경미한 이펙트/툴팁 오류 수정이 함께 적혀 있더라도 치명적 전투·생존·크래시·환불 오류가 아니면 "bugfix_impact"를 제거하고 "balance"만 유지하세요.
    - "archive"는 다른 실질 카테고리가 1개라도 있으면 절대 함께 넣지 마세요.
    - hasBalance=true이면 "balance", hasBm=true이면 "cash"·"bm", hasCosmetic=true이면 "cosmetic"이 반드시 포함되어야 합니다.
-5. [warnings[] 카드 1줄 계약 정제]: warnings는 카드 하단 1줄 요약(line-clamp-1)에 표시됩니다. 각 항목은 15자 이내 명사형 제약 조건(예: "메포 불가", "교환 불가", "메이플ID당 1회", "~12/17 02:00", "염색 불가")으로 압축하고 가장 치명적인 제약을 맨 앞에 두세요. 제약 조건이 아닌 일반 홍보·타 섹션 안내 문구는 제거하세요.
-6. [사후 수정 연결 정합화]: root_diff_from_prev에 해당하는 실제 대상 항목에만 간결한 변경 요약(diff_from_prev)과 changeType("added" 또는 "modified")을 연결하고, 무관한 항목은 둘 다 null로 두세요.
-7. [ID 보존]: 입력 items에 존재하는 id만 refinements 배열에 반환하고, 새 항목을 추가하거나 id를 변경하지 마세요.`;
+5. [대상별 영향(persona_impacts) 정밀화]:
+   - 항목당 핵심 대상 1~3개를 유지하되, "all"은 전 유저 공통 편의성(qol), 전 월드 공통 경제·재화 개편(economy/meso), 단순 참고(archive)처럼 보편 변경에만 사용하세요.
+   - 챌린저스 월드(single_world·low_spec 등), 엔드게임·고레벨 제한 시스템(high_spec·mid_spec), PC방 접속 보상(low_spec·mid_spec·high_spec 등), 코디·치장 항목(cosmetic)에 "all"만 단독으로 태깅되어 있으면 해당하는 구체적 세그먼트로 교정하세요.
+   - categories에 "cosmetic"이 포함되거나 hasCosmetic=true인 항목은 반드시 "cosmetic" 그룹을 포함하고 중복된 "all" 단독 항목은 제거하세요.
+   - 기존에 유효한 구체적 직업명(job)이 기입된 "job_specific" 항목은 임의로 덮어쓰거나 "all"로 뭉개지 말고 보존하세요.
+6. [warnings[] 카드 1줄 계약 정제]: warnings는 카드 하단 1줄 요약(line-clamp-1)에 표시됩니다. 각 항목은 15자 이내 명사형 제약 조건(예: "메포 불가", "교환 불가", "메이플ID당 1회", "~12/17 02:00", "염색 불가")으로 압축하고 가장 치명적인 제약을 맨 앞에 두세요. 제약 조건이 아닌 일반 홍보·타 섹션 안내 문구는 제거하세요.
+7. [사후 수정 연결 정합화]: root_diff_from_prev에 해당하는 실제 대상 항목에만 간결한 변경 요약(diff_from_prev)과 changeType("added" 또는 "modified")을 연결하고, 무관한 항목은 둘 다 null로 두세요.
+8. [ID 보존]: 입력 items에 존재하는 id만 refinements 배열에 반환하고, 새 항목을 추가하거나 id를 변경하지 마세요.`;
 
 export function buildRefinementUserPrompt(patch: PatchSummary): string {
   const compactPayload = {
@@ -676,6 +692,7 @@ export function buildRefinementUserPrompt(patch: PatchSummary): string {
       details: item.details.slice(0, 4),
       categories: item.categories,
       baseScore: item.baseScore,
+      persona_impacts: item.persona_impacts,
       warnings: item.warnings,
       hasBalance: Boolean(item.balance_analysis),
       hasBm: Boolean(item.bm_cost_breakdown),
@@ -705,6 +722,7 @@ export const PATCH_REFINEMENT_JSON_SCHEMA: Record<string, unknown> = {
           "id",
           "categories",
           "baseScore",
+          "persona_impacts",
           "warnings",
           "changeType",
           "diff_from_prev",
@@ -720,6 +738,26 @@ export const PATCH_REFINEMENT_JSON_SCHEMA: Record<string, unknown> = {
             minItems: 1,
           },
           baseScore: { type: "number" },
+          persona_impacts: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["group", "job", "impact", "reason"],
+              properties: {
+                group: {
+                  type: "string",
+                  enum: PERSONA_GROUP_ENUM,
+                },
+                job: { type: ["string", "null"] },
+                impact: {
+                  type: "string",
+                  enum: ["buff", "nerf", "neutral", "mixed"],
+                },
+                reason: { type: "string" },
+              },
+            },
+          },
           warnings: {
             type: "array",
             items: { type: "string" },
@@ -747,6 +785,7 @@ export const PATCH_REFINEMENT_RESPONSE_SCHEMA: Schema = {
           "id",
           "categories",
           "baseScore",
+          "persona_impacts",
           "warnings",
           "changeType",
           "diff_from_prev",
@@ -762,6 +801,25 @@ export const PATCH_REFINEMENT_RESPONSE_SCHEMA: Schema = {
             minItems: "1",
           },
           baseScore: { type: Type.NUMBER },
+          persona_impacts: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              required: ["group", "impact", "reason"],
+              properties: {
+                group: {
+                  type: Type.STRING,
+                  enum: PERSONA_GROUP_ENUM,
+                },
+                job: { type: Type.STRING },
+                impact: {
+                  type: Type.STRING,
+                  enum: ["buff", "nerf", "neutral", "mixed"],
+                },
+                reason: { type: Type.STRING },
+              },
+            },
+          },
           warnings: {
             type: Type.ARRAY,
             items: { type: Type.STRING },

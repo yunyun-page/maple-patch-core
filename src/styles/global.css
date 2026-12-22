@@ -26,6 +26,7 @@
   --text-muted: #6E564E;
   --border-subtle: #D7C3AE;
   --border-strong: #856A64;
+  --border-control: #856A64;
   --chip-border: #D7C3AE;
   --ink-primary: var(--text-primary);
   --ink-secondary: var(--text-secondary);
@@ -99,6 +100,7 @@
   --text-muted: #9C968F;
   --border-subtle: rgba(255, 255, 255, 0.11);
   --border-strong: rgba(255, 255, 255, 0.26);
+  --border-control: #76726D;
   --chip-border: rgba(255, 255, 255, 0.14);
   --ink-primary: var(--text-primary);
   --ink-secondary: var(--text-secondary);
@@ -181,6 +183,12 @@
 }
 .ui-divider {
   border-color: var(--line-inner);
+}
+
+@layer components {
+  .ui-control-frame {
+    border: 1px solid var(--border-control);
+  }
 }
 
 /* Subtle Halftone Sun editorial dot textures (decorative only, never behind dense body text) */
@@ -348,6 +356,17 @@
   color: var(--accent);
 }
 
+.obs-trigger-count {
+  color: var(--ink-muted);
+  transition: color 0.18s;
+}
+
+.obs-trigger-btn:focus-visible .obs-trigger-count,
+.obs-trigger-btn[aria-expanded="true"] .obs-trigger-count,
+.obs-trigger-btn[data-active="true"] .obs-trigger-count {
+  color: var(--ink-secondary);
+}
+
 .obs-trigger-indicator {
   opacity: 0;
   background: linear-gradient(90deg, var(--accent-vivid), var(--accent));
@@ -377,6 +396,10 @@
 
   .obs-trigger-btn[data-active="true"]:hover {
     color: var(--accent);
+  }
+
+  .obs-trigger-btn:hover .obs-trigger-count {
+    color: var(--ink-secondary);
   }
 
   .obs-trigger-btn:hover .obs-trigger-indicator {
@@ -574,24 +597,24 @@
   box-shadow: 0 0 0 1px var(--accent-vivid), 0 8px 24px -10px var(--accent-glow);
 }
 
-/* Stretched full-card button overlay for PatchOverviewCard: keeps the <a>
-   inside the card independent instead of nesting interactive controls. */
-.overview-card-open {
+/* Stretched full-card button overlay for semantic <article> cards:
+   keeps nested interactive controls independent instead of nesting roles. */
+.card-open-trigger {
   cursor: pointer;
 }
 
-.overview-card-open::after {
+.card-open-trigger::after {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: 1rem;
 }
 
-.overview-card-open:focus-visible {
+.card-open-trigger:focus-visible {
   outline: none;
 }
 
-.overview-card-open:focus-visible::after {
+.card-open-trigger:focus-visible::after {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -842,6 +865,14 @@ body::-webkit-scrollbar,
   border-bottom: 1px solid var(--line);
   background: var(--rail-active-bg);
   transition: background-color 0.14s ease;
+}
+
+#detail-rail-list {
+  scroll-padding-top: var(--rail-sticky-offset, 0px);
+}
+
+#detail-rail-list:has(.rail-card-active) {
+  scroll-padding-top: var(--rail-sticky-offset, 72px);
 }
 
 #detail-rail-list .rail-card-active {

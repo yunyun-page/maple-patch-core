@@ -57,6 +57,12 @@ describe("decomposeChoseong", () => {
     expect(decomposeChoseong("보우마스터")).toBe("ㅂㅇㅁㅅㅌ");
     expect(decomposeChoseong("ㅂㅁ")).toBe("ㅂㅁ");
   });
+
+  it("handles ASCII alphanumerics, punctuation, non-choseong jamo, and emoji", () => {
+    expect(decomposeChoseong("XAudio2 · Vol.1 (보마!)")).toBe("xaudio2vol1ㅂㅁ");
+    expect(decomposeChoseong("가힣 ㄱㅎ ㅏㄳ 09AZaz ✨")).toBe("ㄱㅎㄱㅎ09azaz");
+    expect(decomposeChoseong("")).toBe("");
+  });
 });
 
 describe("searchItems", () => {
@@ -292,6 +298,172 @@ describe("searchItems", () => {
     ]);
   });
 
+  it("expands impact and persona segment synonyms against persona_impacts labels", () => {
+    const taggedItems = [
+      makeItem({
+        id: "nerf-boss",
+        title: "주간 보스 리워드 조정",
+        persona_impacts: [
+          {
+            group: "multi_world_boss",
+            impact: "nerf",
+            reason: "주간 결정석 수익 감소",
+          },
+        ],
+      }),
+      makeItem({
+        id: "buff-newbie",
+        title: "성장 구간 지원 개편",
+        persona_impacts: [
+          {
+            group: "low_spec",
+            impact: "buff",
+            reason: "초반 육성 부담 완화",
+          },
+        ],
+      }),
+      makeItem({
+        id: "mixed-mid",
+        title: "사냥터 효율 재조정",
+        persona_impacts: [
+          {
+            group: "mid_spec",
+            impact: "mixed",
+            reason: "일부 구간 상승, 일부 감소",
+          },
+        ],
+      }),
+      makeItem({
+        id: "neutral-high",
+        title: "최상위 보스 입장 UI 변경",
+        persona_impacts: [
+          {
+            group: "high_spec",
+            impact: "neutral",
+            reason: "전투 난이도 변동 없음",
+          },
+        ],
+      }),
+      makeItem({
+        id: "bow-nerf",
+        title: "보우마스터 스킬 조정",
+        persona_impacts: [
+          {
+            group: "job_specific",
+            job: "보우마스터",
+            impact: "nerf",
+            reason: "일부 스킬 계수 조정",
+          },
+        ],
+      }),
+    ];
+    const taggedIndex = buildSearchIndex(makePatch(taggedItems), new Map());
+
+    // Impact synonyms
+    expect(searchItems(taggedItems, "너프", taggedIndex).map((i) => i.id)).toEqual([
+      "nerf-boss",
+      "bow-nerf",
+    ]);
+    expect(searchItems(taggedItems, "버프", taggedIndex).map((i) => i.id)).toEqual([
+      "buff-newbie",
+    ]);
+    expect(searchItems(taggedItems, "복합영향", taggedIndex).map((i) => i.id)).toEqual([
+      "mixed-mid",
+    ]);
+    expect(searchItems(taggedItems, "유지", taggedIndex).map((i) => i.id)).toEqual([
+      "neutral-high",
+    ]);
+
+    // Player segment synonyms
+    expect(searchItems(taggedItems, "중스펙", taggedIndex).map((i) => i.id)).toEqual([
+      "mixed-mid",
+    ]);
+    expect(searchItems(taggedItems, "뉴비", taggedIndex).map((i) => i.id)).toEqual([
+      "buff-newbie",
+    ]);
+    expect(searchItems(taggedItems, "복귀", taggedIndex).map((i) => i.id)).toEqual([
+      "buff-newbie",
+    ]);
+    expect(searchItems(taggedItems, "초보", taggedIndex).map((i) => i.id)).toEqual([
+      "buff-newbie",
+    ]);
+    expect(searchItems(taggedItems, "보스돌이", taggedIndex).map((i) => i.id)).toEqual([
+      "nerf-boss",
+    ]);
+    expect(searchItems(taggedItems, "주보돌이", taggedIndex).map((i) => i.id)).toEqual([
+      "nerf-boss",
+    ]);
+    expect(searchItems(taggedItems, "엔드스펙", taggedIndex).map((i) => i.id)).toEqual([
+      "neutral-high",
+    ]);
+
+    // Pure-choseong shortcuts
+    expect(searchItems(taggedItems, "ㄴㅍ", taggedIndex).map((i) => i.id)).toEqual([
+      "nerf-boss",
+      "bow-nerf",
+    ]);
+    expect(searchItems(taggedItems, "ㅂㅍ", taggedIndex).map((i) => i.id)).toEqual([
+      "buff-newbie",
+    ]);
+    expect(searchItems(taggedItems, "ㄴㅂ", taggedIndex).map((i) => i.id)).toEqual([
+      "buff-newbie",
+    ]);
+    expect(searchItems(taggedItems, "ㅁㄹㅇ", taggedIndex).map((i) => i.id)).toEqual([
+      "buff-newbie",
+    ]);
+
+    // Multi-token AND queries combining synonyms and choseong shortcuts
+    expect(searchItems(taggedItems, "뉴비 버프", taggedIndex).map((i) => i.id)).toEqual([
+      "buff-newbie",
+    ]);
+    expect(searchItems(taggedItems, "보스돌이 너프", taggedIndex).map((i) => i.id)).toEqual([
+      "nerf-boss",
+    ]);
+    expect(searchItems(taggedItems, "보마 너프", taggedIndex).map((i) => i.id)).toEqual([
+      "bow-nerf",
+    ]);
+    expect(searchItems(taggedItems, "ㄴㅂ ㅂㅍ", taggedIndex).map((i) => i.id)).toEqual([
+      "buff-newbie",
+    ]);
+    expect(searchItems(taggedItems, "ㅂㅁ ㄴㅍ", taggedIndex).map((i) => i.id)).toEqual([
+      "bow-nerf",
+    ]);
+  });
+
+  it("ranks literal 버프 prose hits above 상향 persona_impacts synonym hits", () => {
+    const mixedBuffItems = [
+      makeItem({
+        id: "impact-only",
+        title: "사냥 경험치 조정",
+        summary: "사냥 효율이 올라갑니다.",
+        persona_impacts: [
+          {
+            group: "all",
+            impact: "buff",
+            reason: "전반적인 경험치 획득량 증가",
+          },
+        ],
+      }),
+      makeItem({
+        id: "literal-summary",
+        title: "파티 스킬 개편",
+        summary: "공용 버프 지속시간이 연장됩니다.",
+      }),
+      makeItem({
+        id: "literal-title",
+        title: "버프 프리저 시스템 개선",
+        summary: "편의성이 개선됩니다.",
+      }),
+    ];
+    const mixedIndex = buildSearchIndex(makePatch(mixedBuffItems), new Map());
+
+    expect(searchItems(mixedBuffItems, "버프", mixedIndex).map((i) => i.id)).toEqual([
+      "literal-title",
+      "literal-summary",
+      "impact-only",
+    ]);
+  });
+
   it("exposes JOB_ALIASES as a null-prototype dictionary", () => {
     expect(Object.getPrototypeOf(JOB_ALIASES)).toBeNull();
     expect(JOB_ALIASES["constructor"]).toBeUndefined();
@@ -299,5 +471,146 @@ describe("searchItems", () => {
     expect(JOB_ALIASES["toString"]).toBeUndefined();
     expect(JOB_ALIASES["hasOwnProperty"]).toBeUndefined();
     expect(JOB_ALIASES["보마"]).toBe("보우마스터");
+  });
+
+  it("stores fields in non-increasing weight order and normalizes title/summary consistently", () => {
+    const richItem = makeItem({
+      id: "rich",
+      title: "보우 마스터 스킬 개편",
+      subtitle: "전투 밸런스 조정",
+      summary: "애로우 스트림·프리징 개선!",
+      warnings: ["메포 불가"],
+      details: ["데미지 5% 상향"],
+      categories: ["balance", "qol"],
+      persona_impacts: [
+        {
+          group: "job_specific",
+          job: "보우마스터",
+          impact: "buff",
+          reason: "주력기 상향",
+        },
+      ],
+      balance_analysis: {
+        job: "보우마스터",
+        skill: "애로우 스트림",
+        theoretical_damage_delta_pct: 5,
+        structural_tags: ["dpm_up"],
+        verdict: "소폭 상향",
+      },
+      bm_cost_breakdown: {
+        item_name: "코디 패키지",
+        unit_price: 9900,
+        max_milestone_count: 3,
+        max_milestone_total: 29700,
+        maple_point_allowed: true,
+        tradable: false,
+        auction_note: "교환 불가",
+      },
+      cosmetic_meta: {
+        image_urls: [],
+        shared_scope: "캐시 보관함 공유",
+        dyeable: true,
+        tradable: false,
+      },
+      diff_from_prev: "수치 상향",
+    });
+
+    const revisionMap = new Map([
+      [
+        "rich",
+        {
+          kind: "modified" as const,
+          dateIso: "2026-12-17",
+          dateShort: "12/17",
+          text: "테스트 서버 2차 변경",
+        },
+      ],
+    ]);
+
+    const richIndex = buildSearchIndex(makePatch([richItem]), revisionMap);
+    const entry = richIndex.get("rich");
+    expect(entry).toBeDefined();
+    expect(entry!.title).toBe(normalizeSearchText(richItem.title));
+    expect(entry!.summary).toBe(normalizeSearchText(richItem.summary));
+    expect(entry!.fields.length).toBeGreaterThanOrEqual(10);
+
+    for (let i = 1; i < entry!.fields.length; i++) {
+      expect(entry!.fields[i].weight).toBeLessThanOrEqual(
+        entry!.fields[i - 1].weight,
+      );
+    }
+  });
+
+  it("preserves exact ranking parity across all match tiers and weight short-circuiting", () => {
+    // Compare direct (1.0x), synonym (0.9x), choseong alias (0.85x),
+    // contiguous choseong (0.5x), bounded subsequence (0.5x), and mixed choseong (0.5x).
+    const tierItems = [
+      makeItem({ id: "direct-title", title: "보마 안내" }), // 100 * 1.0 = 100
+      makeItem({ id: "syn-title", title: "보우마스터 안내" }), // 100 * 0.9 = 90
+      makeItem({ id: "direct-job", title: "개편", balance_analysis: { job: "보마", skill: "스킬", theoretical_damage_delta_pct: null, structural_tags: [], verdict: "변동" } }), // 60 * 1.0 = 60
+      makeItem({ id: "syn-job", title: "개편", balance_analysis: { job: "보우마스터", skill: "스킬", theoretical_damage_delta_pct: null, structural_tags: [], verdict: "변동" } }), // 60 * 0.9 = 54
+      makeItem({ id: "syn-summary", title: "개편", summary: "보우마스터 조정" }), // 35 * 0.9 = 31.5
+    ];
+    const tierIndex = buildSearchIndex(makePatch(tierItems), new Map());
+    expect(searchItems(tierItems, "보마", tierIndex).map((i) => i.id)).toEqual([
+      "direct-title",
+      "syn-title",
+      "direct-job",
+      "syn-job",
+      "syn-summary",
+    ]);
+
+    // Pure choseong tiers: direct (100) > alias (85) > contiguous/bounded (50) > summary alias (29.75)
+    const choseongItems = [
+      makeItem({ id: "alias-summary", title: "일반 안내", summary: "보우마스터 조정" }), // 35 * 0.85 = 29.75
+      makeItem({ id: "contiguous-title", title: "부문 개편" }), // 100 * 0.5 = 50
+      makeItem({ id: "alias-title", title: "보우마스터 조정" }), // 100 * 0.85 = 85
+      makeItem({ id: "literal-title", title: "ㅂㅁ 약어 정리" }), // 100 * 1.0 = 100
+    ];
+    const choseongIndex = buildSearchIndex(makePatch(choseongItems), new Map());
+    expect(
+      searchItems(choseongItems, "ㅂㅁ", choseongIndex).map((i) => i.id),
+    ).toEqual(["literal-title", "alias-title", "contiguous-title", "alias-summary"]);
+
+    // Verify short-circuit does NOT stop prematurely when a title choseong hit (50)
+    // can still be beaten by a higher-scoring job field direct hit (60).
+    const shortCircuitItems = [
+      makeItem({ id: "title-choseong-only", title: "부문 조정" }), // 100 * 0.5 = 50
+      makeItem({
+        id: "title-choseong-plus-job-direct",
+        title: "부문 조정", // 100 * 0.5 = 50
+        balance_analysis: {
+          job: "ㅂㅁ", // 60 * 1.0 = 60 > 50
+          skill: "스킬",
+          theoretical_damage_delta_pct: null,
+          structural_tags: [],
+          verdict: "변동",
+        },
+      }),
+    ];
+    const scIndex = buildSearchIndex(makePatch(shortCircuitItems), new Map());
+    expect(
+      searchItems(shortCircuitItems, "ㅂㅁ", scIndex).map((i) => i.id),
+    ).toEqual(["title-choseong-plus-job-direct", "title-choseong-only"]);
+
+    // Mixed choseong token ("보우ㅁㅅㅌ" -> decomposed "ㅂㅇㅁㅅㅌ")
+    const mixedItems = [
+      makeItem({ id: "mixed-summary", title: "일반 안내", summary: "보우마스터 상향" }),
+      makeItem({ id: "mixed-title", title: "보우마스터 상향" }),
+    ];
+    const mixedIndex = buildSearchIndex(makePatch(mixedItems), new Map());
+    expect(
+      searchItems(mixedItems, "보우ㅁㅅㅌ", mixedIndex).map((i) => i.id),
+    ).toEqual(["mixed-title", "mixed-summary"]);
+
+    // Single-character choseong still matches literal text, but not choseong decomposition.
+    const singleItems = [
+      makeItem({ id: "syllable-only", title: "보우마스터" }),
+      makeItem({ id: "literal-jamo", title: "ㅂ 테스트" }),
+    ];
+    const singleIndex = buildSearchIndex(makePatch(singleItems), new Map());
+    expect(searchItems(singleItems, "ㅂ", singleIndex).map((i) => i.id)).toEqual([
+      "literal-jamo",
+    ]);
   });
 });

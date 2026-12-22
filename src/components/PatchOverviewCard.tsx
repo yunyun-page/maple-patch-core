@@ -64,7 +64,7 @@ export function PatchOverviewCard({
           {activeTestPatch && patch.server === "live" && (
             <a
               href={activeTestPatchHref ?? `/patches/${activeTestPatch.id}`}
-              className="relative z-10 inline-flex items-center px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--line)] hover:border-[var(--accent-vivid)] text-xs font-semibold text-[var(--tone-positive)] transition-colors before:absolute before:inset-x-0 before:-inset-y-3 before:content-['']"
+              className="relative z-10 inline-flex items-center px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-control)] hover:border-[var(--accent-vivid)] text-xs font-semibold text-[var(--tone-positive)] transition-colors before:absolute before:inset-x-0 before:-inset-y-3 before:content-['']"
             >
               v{activeTestPatch.version} 테섭 주간 보기 →
             </a>
@@ -75,7 +75,7 @@ export function PatchOverviewCard({
           type="button"
           onClick={onOpen}
           aria-label="패치 전체 요약 자세히 보기"
-          className="overview-card-open inline-flex shrink-0 items-center gap-1 text-xs font-bold text-[var(--accent)] transition-opacity group-hover:opacity-80"
+          className="card-open-trigger inline-flex shrink-0 items-center gap-1 text-xs font-bold text-[var(--accent)] transition-opacity group-hover:opacity-80"
         >
           <span>자세히 보기</span>
           <span aria-hidden="true">→</span>

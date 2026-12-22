@@ -98,4 +98,50 @@ describe("PatchRepository & patch dataset integrity", () => {
     );
     await expect(repo.getPatchById("broken-1")).rejects.toThrow();
   });
+
+  it("enforces HTTPS maplestory.nexon.com allowlist on sourceUrl and sourceNotices[].url", async () => {
+    const repo = new FilePatchRepository();
+    const seed = await repo.getPatchById("1.2.421-live");
+    expect(seed).not.toBeNull();
+    const base = structuredClone(seed!);
+
+    expect(() =>
+      PatchSummarySchema.parse({
+        ...base,
+        sourceUrl: "https://maplestory.nexon.com/news/update/816",
+        sourceNotices: [
+          {
+            title: "공식 업데이트 공지",
+            url: "https://MAPLESTORY.NEXON.COM/testworld/news/all/213",
+          },
+        ],
+      }),
+    ).not.toThrow();
+
+    const invalidUrls = [
+      "http://maplestory.nexon.com/news/update/816",
+      "https://example.invalid/inert-notice",
+      "https://evil.maplestory.nexon.com/news/update/816",
+      "https://maplestory.nexon.com.evil.com/news/update/816",
+      "https://user:pass@maplestory.nexon.com/news/update/816",
+      "https://maplestory.nexon.com:8443/news/update/816",
+      "javascript:alert(1)",
+      "not-a-url",
+    ];
+
+    for (const url of invalidUrls) {
+      expect(
+        () => PatchSummarySchema.parse({ ...base, sourceUrl: url }),
+        `sourceUrl should reject ${url}`,
+      ).toThrow();
+      expect(
+        () =>
+          PatchSummarySchema.parse({
+            ...base,
+            sourceNotices: [{ title: "Official Notice", url }],
+          }),
+        `sourceNotices[].url should reject ${url}`,
+      ).toThrow();
+    }
+  });
 });

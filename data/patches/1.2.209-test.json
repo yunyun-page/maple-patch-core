@@ -308,9 +308,19 @@
       ],
       "persona_impacts": [
         {
-          "group": "all",
+          "group": "high_spec",
           "impact": "buff",
-          "reason": "레벨과 해방 무기·장비를 유지한 채 타 계열 직업으로 전환할 수 있는 메타 변화"
+          "reason": "6차 레벨·해방 무기(제네시스/데스티니)·장비를 유지한 채 타 계열 직업으로 전환 가능"
+        },
+        {
+          "group": "mid_spec",
+          "impact": "buff",
+          "reason": "V포인트·솔 에르다·조각 전액 환급으로 6차 전직 캐릭터의 직업 전환 매몰 비용 대폭 경감"
+        },
+        {
+          "group": "single_world",
+          "impact": "buff",
+          "reason": "챌린저스 월드 에메랄드·마스터 티어 달성 시 직업 변경 세트 무료 획득 가능"
         }
       ],
       "warnings": [
@@ -536,6 +546,11 @@
           "group": "single_world",
           "impact": "buff",
           "reason": "챌린저스 월드 내 추가 장비·메소·조각 파밍처 및 한정 치장 획득"
+        },
+        {
+          "group": "cosmetic",
+          "impact": "buff",
+          "reason": "난이도별 격파 이벤트로 한정 의상·소울·성형/헤어 코디 보상 획득"
         }
       ],
       "warnings": [
@@ -750,9 +765,14 @@
       ],
       "persona_impacts": [
         {
-          "group": "all",
+          "group": "mid_spec",
           "impact": "mixed",
-          "reason": "오프라인 시간에도 모바일로 파밍 가능하나 유료 이용권 구매 필요"
+          "reason": "오프라인 시간에도 모바일로 PC와 동일한 경험치·메소 파밍이 가능하나 유료 이용권 구매 필요"
+        },
+        {
+          "group": "high_spec",
+          "impact": "mixed",
+          "reason": "경험치 +400%·메소/드롭 +50% 혜택으로 부가 파밍 효율이 높으나 솔 에르다 미적용 및 유료 과금 부담"
         }
       ],
       "warnings": [
@@ -858,6 +878,11 @@
           "group": "single_world",
           "impact": "buff",
           "reason": "길드 단위 협력으로 주간 경험치·솔 에르다 버프 및 한정 코디 획득"
+        },
+        {
+          "group": "cosmetic",
+          "impact": "buff",
+          "reason": "주간전·토너먼트 보상으로 라디언트 로드 세트 등 한정 코디 획득"
         }
       ],
       "warnings": [
@@ -1062,9 +1087,19 @@
       ],
       "persona_impacts": [
         {
-          "group": "all",
+          "group": "low_spec",
           "impact": "buff",
-          "reason": "일일 출석과 사냥으로 핵심 성장 재화와 이벤트 스탯 버프 제공"
+          "reason": "주 5회 출석으로 17성·카유잠·카블큐·경험치 쿠폰과 이벤트 스탯 버프를 획득해 성장 가속"
+        },
+        {
+          "group": "mid_spec",
+          "impact": "buff",
+          "reason": "솔 에르다 선택권 6개·화에큐 20개 등 핵심 6차·잠재 성장 재화 수급"
+        },
+        {
+          "group": "cosmetic",
+          "impact": "buff",
+          "reason": "포근한 아르크스 세트·스킨·배경 등 겨울 시즌 한정 코디 보상 획득"
         }
       ],
       "warnings": [
@@ -1362,9 +1397,19 @@
       ],
       "persona_impacts": [
         {
-          "group": "all",
+          "group": "low_spec",
           "impact": "buff",
-          "reason": "사냥 중 추가 경험치와 D.Va 콜라보 치장·메카닉 리마스터 기념 보상 획득"
+          "reason": "사냥 중 융합포·자폭으로 추가 경험치 획득 및 14일 출석 보상 수령"
+        },
+        {
+          "group": "high_spec",
+          "impact": "buff",
+          "reason": "280레벨 이상 구간 추가 경험치 보정으로 고레벨 사냥 효율 보조"
+        },
+        {
+          "group": "cosmetic",
+          "impact": "buff",
+          "reason": "오버워치 D.Va 콜라보 한정 치장 및 메카닉 리마스터 기념 코디 보상 획득"
         }
       ],
       "warnings": [
@@ -1429,9 +1474,19 @@
       ],
       "persona_impacts": [
         {
-          "group": "all",
+          "group": "mid_spec",
           "impact": "buff",
-          "reason": "무과금 응모 및 1회 교환 티켓 판매·저금통 경험치 획득 선택 가능"
+          "reason": "260레벨 이상 필드 사냥으로 금고 티켓 1회 거래 판매 또는 저금통 경험치 선택 수급"
+        },
+        {
+          "group": "high_spec",
+          "impact": "buff",
+          "reason": "솔 에르다·카블큐 등 고가치 성장 재화 및 희귀 경품 응모 기회 확보"
+        },
+        {
+          "group": "cosmetic",
+          "impact": "buff",
+          "reason": "다이아 금고 당첨 시 교환 가능 영구 리미티드 라벨 코디(Lumiere 등) 획득 가능"
         }
       ],
       "warnings": [
@@ -1463,9 +1518,19 @@
       ],
       "persona_impacts": [
         {
-          "group": "all",
+          "group": "high_spec",
           "impact": "buff",
-          "reason": "잠수 경험치 효율 대폭 증가 및 300레벨 이상 구간 이용 개방"
+          "reason": "300레벨 이상 구간 이용 개방 및 잠수 경험치 2.2배 상향으로 초고레벨 레벨업 효율 대폭 증가"
+        },
+        {
+          "group": "mid_spec",
+          "impact": "buff",
+          "reason": "1시간 3,000 메포(주 최대 48시간) 기준 사우나 경험치 효율 2.2배 상승"
+        },
+        {
+          "group": "low_spec",
+          "impact": "buff",
+          "reason": "신규 유저용 캐릭터 생성 가이드 추가로 초기 직업·육성 진입 장벽 완화"
         }
       ],
       "warnings": [
@@ -1511,9 +1576,19 @@
       ],
       "persona_impacts": [
         {
-          "group": "all",
+          "group": "low_spec",
           "impact": "buff",
-          "reason": "PC방 이용 유저에게 60시간 누적 고가치 6차 재화 및 경험치 지원"
+          "reason": "15시간 달콤한 정령 30일 자석펫과 상급 EXP 교환권으로 초기 사냥·육성 효율 상승"
+        },
+        {
+          "group": "mid_spec",
+          "impact": "buff",
+          "reason": "누적 45~60시간 솔 에르다 5개·조각 400개와 마네킹으로 6차 성장 및 편의성 확보"
+        },
+        {
+          "group": "high_spec",
+          "impact": "buff",
+          "reason": "누적 60시간 솔 에르다 조각 400개·상급 EXP 3천 및 기프트샵 보상으로 고스펙 성장 재화 수급"
         }
       ],
       "warnings": [

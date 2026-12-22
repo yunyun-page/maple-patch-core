@@ -147,9 +147,8 @@ export function extractNoticeIdFromUrl(url: string): number | null {
 }
 
 export function extractVersionFromTitle(title: string): string | null {
-  const match = title.match(/(\d+\.\d+\.\d+)(?:\((\d+)\))?/);
-  if (!match) return null;
-  return match[2] ? `${match[1]}.${match[2]}` : match[1];
+  const match = title.match(/(\d+\.\d+\.\d+)/);
+  return match ? match[1] : null;
 }
 
 export async function listNoticesByCategory<K extends NexonNoticeCategory>(

@@ -5,6 +5,7 @@ import https from "node:https";
 import tls from "node:tls";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import * as cheerio from "cheerio";
+import type { AnyNode, Element } from "domhandler";
 import { extractLatestRevisionDate } from "../algorithms/revisions";
 import {
   DEFAULT_FETCH_TIMEOUT_MS,
@@ -13,6 +14,7 @@ import {
   fetchUpdateNoticeDetail,
   isNexonMaintenanceError,
   listUpdateNotices,
+  type NexonUpdateNoticeItem,
 } from "./nexonApi";
 
 export class GameMaintenanceError extends Error {
@@ -80,25 +82,82 @@ function formatCrawlHttpError(label: string, res: Response, url: string): Error 
   return new Error(`${base} — 접근 차단 응답 (403)`);
 }
 
-function combineLiveSplitNotices(
+export type PreservedNoticeRef = { title: string; url: string };
+export type LoadPreservedNoticesFn = (
+  version: string,
+) => Promise<PreservedNoticeRef[]>;
+
+const LIVE_NON_PATCH_RE =
+  /감사|보상\s*지급|당첨|선정|설문|점검\s*안내|오픈\s*안내|종료\s*안내|미리보기|사전\s*안내|쇼케이스/;
+
+/**
+ * 본섭 업데이트 공지 목록 중 실제 버전이 포함된 패치 공지만 선별합니다.
+ * 상단 고정 비버전 공지, 미리보기·사전 안내·점검·보상 지급 등 비패치 공지는 제외합니다.
+ */
+export function isLivePatchNoticeTitle(title: string): boolean {
+  const trimmed = title.trim();
+  if (!trimmed) return false;
+  if (!extractVersionFromTitle(trimmed)) return false;
+  if (LIVE_NON_PATCH_RE.test(trimmed)) return false;
+  return true;
+}
+
+function normalizeNoticeUrl(url: string): string {
+  try {
+    const parsed = new URL(url.trim());
+    parsed.pathname = parsed.pathname.replace(/\/+$/, "").toLowerCase();
+    parsed.hash = "";
+    return parsed.toString();
+  } catch {
+    return url.trim().replace(/\/+$/, "").toLowerCase();
+  }
+}
+
+function getLiveNoticeSortId(notice: FetchedPatchNotice): number | null {
+  if (
+    typeof notice.noticeId === "number" &&
+    Number.isSafeInteger(notice.noticeId) &&
+    notice.noticeId > 0
+  ) {
+    return notice.noticeId;
+  }
+  return extractNoticeIdFromUrl(notice.sourceUrl);
+}
+
+function compareLiveSplitNotices(
+  a: FetchedPatchNotice,
+  b: FetchedPatchNotice,
+): number {
+  const idA = getLiveNoticeSortId(a);
+  const idB = getLiveNoticeSortId(b);
+  if (idA !== null && idB !== null && idA !== idB) {
+    return idB - idA;
+  }
+  if (idA !== null && idB === null) return -1;
+  if (idA === null && idB !== null) return 1;
+  return a.sourceUrl.localeCompare(b.sourceUrl);
+}
+
+export function combineLiveSplitNotices(
   fetched: FetchedPatchNotice[],
   version: string,
 ): FetchedPatchNotice {
-  const primary = fetched[0];
-  const bodyText = fetched
+  const sorted = [...fetched].sort(compareLiveSplitNotices);
+  const primary = sorted[0];
+  const bodyText = sorted
     .map((notice) => `## ${notice.title}\n\n${notice.bodyText}`)
     .join("\n\n");
-  const imageUrls = [...new Set(fetched.flatMap((notice) => notice.imageUrls))];
+  const imageUrls = [...new Set(sorted.flatMap((notice) => notice.imageUrls))];
   const revisionNotes = [
-    ...new Set(fetched.flatMap((notice) => notice.revisionNotes)),
+    ...new Set(sorted.flatMap((notice) => notice.revisionNotes)),
   ];
-  const publishedDates = fetched
+  const publishedDates = sorted
     .map((notice) => notice.publishedAt)
     .filter((date): date is string => Boolean(date))
     .sort();
   const earliestPublishedAt = publishedDates[0];
   const latestRevisionDate = [
-    ...fetched.map((notice) => notice.latestRevisionDate),
+    ...sorted.map((notice) => notice.latestRevisionDate),
     ...publishedDates,
   ]
     .filter((date): date is string => Boolean(date))
@@ -112,7 +171,7 @@ function combineLiveSplitNotices(
     imageUrls,
     revisionNotes,
     sha256: computeSha256(bodyText),
-    sourceNotices: fetched.map(({ title, sourceUrl }) => ({
+    sourceNotices: sorted.map(({ title, sourceUrl }) => ({
       title,
       url: sourceUrl,
     })),
@@ -200,22 +259,87 @@ export function extractRevisionNotes(rawText: string): string[] {
   return results;
 }
 
-function tableToMarkdown($: cheerio.CheerioAPI, tableEl: Parameters<typeof $>[0]): string {
+const SKIPPED_TAG_NAMES = new Set(["script", "style", "noscript", "iframe"]);
+const BLOCK_TAG_NAMES = new Set([
+  "p",
+  "div",
+  "li",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+]);
+const TR_TAG_NAMES = new Set(["tr"]);
+const CELL_TAG_NAMES = new Set(["th", "td"]);
+const QS_INFO_WRAP_RE = /(?:^|\s)qs_info_wrap(?:\s|$)/;
+
+function isElementNode(node: AnyNode): node is Element {
+  return node.type === "tag" || node.type === "script" || node.type === "style";
+}
+
+function shouldSkipElement(node: Element): boolean {
+  if (SKIPPED_TAG_NAMES.has(node.name)) return true;
+  const className = node.attribs?.class;
+  return Boolean(className && QS_INFO_WRAP_RE.test(className));
+}
+
+function collectPlainText(node: AnyNode, out: string[]): void {
+  if (node.type === "text") {
+    out.push(node.data);
+    return;
+  }
+  if (node.type === "comment") {
+    return;
+  }
+  if (isElementNode(node) && shouldSkipElement(node)) {
+    return;
+  }
+  if ("children" in node && Array.isArray(node.children)) {
+    for (const child of node.children) {
+      collectPlainText(child, out);
+    }
+  }
+}
+
+function collectDescendantElements(
+  parent: Element,
+  tagNames: ReadonlySet<string>,
+  out: Element[],
+): void {
+  for (const child of parent.children) {
+    if (!isElementNode(child) || shouldSkipElement(child)) {
+      continue;
+    }
+    if (tagNames.has(child.name)) {
+      out.push(child);
+    }
+    if (child.children.length > 0) {
+      collectDescendantElements(child, tagNames, out);
+    }
+  }
+}
+
+function tableNodeToMarkdown(tableEl: Element): string {
   const rows: string[][] = [];
-  $(tableEl)
-    .find("tr")
-    .each((_, tr) => {
-      const cells: string[] = [];
-      $(tr)
-        .find("th, td")
-        .each((__, cell) => {
-          const text = $(cell).text().replace(/\s+/g, " ").trim();
-          cells.push(text.replace(/\|/g, "\\|"));
-        });
-      if (cells.length > 0) {
-        rows.push(cells);
-      }
-    });
+  const trElements: Element[] = [];
+  collectDescendantElements(tableEl, TR_TAG_NAMES, trElements);
+
+  for (const tr of trElements) {
+    const cellElements: Element[] = [];
+    collectDescendantElements(tr, CELL_TAG_NAMES, cellElements);
+    const cells: string[] = [];
+    for (const cell of cellElements) {
+      const parts: string[] = [];
+      collectPlainText(cell, parts);
+      const text = parts.join("").replace(/\s+/g, " ").trim();
+      cells.push(text.replace(/\|/g, "\\|"));
+    }
+    if (cells.length > 0) {
+      rows.push(cells);
+    }
+  }
 
   if (rows.length === 0) return "";
   const colCount = Math.max(...rows.map((r) => r.length));
@@ -227,6 +351,55 @@ function tableToMarkdown($: cheerio.CheerioAPI, tableEl: Parameters<typeof $>[0]
   const sep = `| ${Array(colCount).fill("---").join(" | ")} |`;
   const body = padded.slice(1).map((r) => `| ${r.join(" | ")} |`);
   return ["", header, sep, ...body, ""].join("\n");
+}
+
+function walkPatchNodes(nodes: AnyNode[], out: string[]): void {
+  for (const node of nodes) {
+    if (node.type === "text") {
+      out.push(node.data);
+      continue;
+    }
+    if (node.type === "comment") {
+      continue;
+    }
+    if (isElementNode(node)) {
+      if (shouldSkipElement(node)) {
+        continue;
+      }
+      const tag = node.name;
+      if (tag === "table") {
+        const md = tableNodeToMarkdown(node);
+        out.push("\n", md, "\n");
+        continue;
+      }
+      if (tag === "br") {
+        out.push("\n");
+        continue;
+      }
+      if (node.children.length > 0) {
+        walkPatchNodes(node.children, out);
+      }
+      if (BLOCK_TAG_NAMES.has(tag)) {
+        out.push("\n");
+      }
+      continue;
+    }
+    if ("children" in node && Array.isArray(node.children)) {
+      walkPatchNodes(node.children, out);
+    }
+  }
+}
+
+function extractRootText(rootNodes: AnyNode[]): string {
+  const out: string[] = [];
+  for (const rootNode of rootNodes) {
+    if ("children" in rootNode && Array.isArray(rootNode.children)) {
+      walkPatchNodes(rootNode.children, out);
+    } else if (rootNode.type === "text") {
+      out.push(rootNode.data);
+    }
+  }
+  return out.join("");
 }
 
 function resolveUrl(src: string, baseUrl: string): string {
@@ -325,20 +498,9 @@ export function parsePatchHtml(
     }
   });
 
-  // Preserve tables as markdown before extracting text
-  root.find("table").each((_, table) => {
-    const md = tableToMarkdown($, table);
-    $(table).replaceWith(`\n${md}\n`);
-  });
-
-  root.find("br").replaceWith("\n");
-  root.find("p, div, li, h1, h2, h3, h4, h5, h6").each((_, el) => {
-    $(el).append("\n");
-  });
-
+  // Read-only DOM traversal preserving markdown tables and block/line breaks
   const rawText = stripTransientBoardMeta(
-    root
-      .text()
+    extractRootText(root.toArray())
       .replace(/\r\n/g, "\n")
       .replace(/[ \t]+\n/g, "\n")
       .replace(/\n{3,}/g, "\n\n")
@@ -767,10 +929,174 @@ export async function fetchPatchNotice(
   return parsePatchHtml(html, url, { source: "html-crawl" });
 }
 
+export interface LiveNoticeLink {
+  noticeId: number;
+  url: string;
+  title: string;
+}
+
+export interface LiveNoticeApiCandidate {
+  source: "nexon-api";
+  version: string | null;
+  primaryTitle: string;
+  publishedAt?: string;
+  notices: NexonUpdateNoticeItem[];
+}
+
+export interface LiveNoticeCrawlCandidate {
+  source: "html-crawl";
+  version: string | null;
+  primaryTitle: string;
+  publishedAt?: string;
+  notices: LiveNoticeLink[];
+}
+
+export type LiveNoticeCandidate =
+  | LiveNoticeApiCandidate
+  | LiveNoticeCrawlCandidate;
+
+export interface InspectLatestLiveNoticeOptions extends CrawlProxyOptions {
+  preferCrawl?: boolean;
+  apiKey?: string;
+  fetchImpl?: typeof fetch;
+}
+
+export async function inspectLatestLiveNoticeFromApi(options?: {
+  apiKey?: string;
+  fetchImpl?: typeof fetch;
+}): Promise<LiveNoticeApiCandidate> {
+  const fetchImpl = options?.fetchImpl ?? fetch;
+  const notices = await listUpdateNotices(options?.apiKey, fetchImpl);
+  if (notices.length === 0) {
+    throw new Error("Nexon Open API 업데이트 공지 목록이 비어 있습니다.");
+  }
+
+  const qualifyingNotices = notices.filter((notice) =>
+    isLivePatchNoticeTitle(notice.title),
+  );
+  if (qualifyingNotices.length === 0) {
+    throw new Error(
+      "Nexon Open API 업데이트 공지 목록에서 버전이 포함된 패치 공지를 찾지 못했습니다.",
+    );
+  }
+
+  const latestVersion = extractVersionFromTitle(qualifyingNotices[0].title)!;
+  const sameVersionNotices = qualifyingNotices.filter(
+    (notice) => extractVersionFromTitle(notice.title) === latestVersion,
+  );
+
+  const publishedDates = sameVersionNotices
+    .map((item) => (item.date ? item.date.slice(0, 10) : undefined))
+    .filter((date): date is string => Boolean(date))
+    .sort();
+  const publishedAt = publishedDates[0];
+
+  return {
+    source: "nexon-api",
+    version: latestVersion,
+    primaryTitle: sameVersionNotices[0].title,
+    ...(publishedAt ? { publishedAt } : {}),
+    notices: sameVersionNotices,
+  };
+}
+
+async function mergePreservedLiveApiNotices(
+  notices: NexonUpdateNoticeItem[],
+  version: string | null,
+  loadPreservedNotices?: LoadPreservedNoticesFn,
+): Promise<NexonUpdateNoticeItem[]> {
+  if (!version || !loadPreservedNotices) return notices;
+
+  const merged = [...notices];
+  const seenIds = new Set<number>();
+  const seenUrls = new Set<string>();
+  for (const item of merged) {
+    seenIds.add(item.notice_id);
+    if (item.url) {
+      seenUrls.add(normalizeNoticeUrl(item.url));
+    }
+  }
+
+  const preserved = await loadPreservedNotices(version);
+  for (const prev of preserved) {
+    if (!prev?.title || !prev?.url) continue;
+    if (!isLivePatchNoticeTitle(prev.title)) continue;
+    if (extractVersionFromTitle(prev.title) !== version) continue;
+
+    const noticeId = extractNoticeIdFromUrl(prev.url);
+    if (noticeId === null) continue;
+    const normalizedUrl = normalizeNoticeUrl(prev.url);
+    if (seenIds.has(noticeId) || seenUrls.has(normalizedUrl)) continue;
+
+    seenIds.add(noticeId);
+    seenUrls.add(normalizedUrl);
+    merged.push({
+      title: prev.title,
+      url: prev.url,
+      notice_id: noticeId,
+      date: "",
+    });
+  }
+
+  return merged;
+}
+
+async function loadLiveApiNoticeDetails(
+  candidate: LiveNoticeApiCandidate,
+  options?: {
+    apiKey?: string;
+    fetchImpl?: typeof fetch;
+    loadPreservedNotices?: LoadPreservedNoticesFn;
+  },
+): Promise<FetchedPatchNotice> {
+  const fetchImpl = options?.fetchImpl ?? fetch;
+  const targetNotices = await mergePreservedLiveApiNotices(
+    candidate.notices,
+    candidate.version,
+    options?.loadPreservedNotices,
+  );
+
+  if (targetNotices.length === 1 || !candidate.version) {
+    const targetId = targetNotices[0].notice_id;
+    const detail = await fetchUpdateNoticeDetail(
+      targetId,
+      options?.apiKey,
+      fetchImpl,
+    );
+    const publishedAt = detail.date ? detail.date.slice(0, 10) : undefined;
+    return parsePatchHtml(detail.contents, detail.url, {
+      titleOverride: detail.title,
+      publishedAt,
+      noticeId: targetId,
+      source: "nexon-api",
+    });
+  }
+
+  const fetched = await Promise.all(
+    targetNotices.map(async (item) => {
+      const detail = await fetchUpdateNoticeDetail(
+        item.notice_id,
+        options?.apiKey,
+        fetchImpl,
+      );
+      const publishedAt = detail.date ? detail.date.slice(0, 10) : undefined;
+      return parsePatchHtml(detail.contents, detail.url, {
+        titleOverride: detail.title,
+        publishedAt,
+        noticeId: item.notice_id,
+        source: "nexon-api",
+      });
+    }),
+  );
+
+  return combineLiveSplitNotices(fetched, candidate.version);
+}
+
 export async function fetchPatchNoticeFromApi(options?: {
   noticeId?: number;
   apiKey?: string;
   fetchImpl?: typeof fetch;
+  loadPreservedNotices?: LoadPreservedNoticesFn;
 }): Promise<FetchedPatchNotice> {
   const fetchImpl = options?.fetchImpl ?? fetch;
 
@@ -789,58 +1115,15 @@ export async function fetchPatchNoticeFromApi(options?: {
     });
   }
 
-  const notices = await listUpdateNotices(options?.apiKey, fetchImpl);
-  if (notices.length === 0) {
-    throw new Error("Nexon Open API 업데이트 공지 목록이 비어 있습니다.");
-  }
-
-  const latestVersion = extractVersionFromTitle(notices[0].title);
-  const sameVersionNotices = latestVersion
-    ? notices.filter(
-        (notice) => extractVersionFromTitle(notice.title) === latestVersion,
-      )
-    : [notices[0]];
-
-  if (sameVersionNotices.length === 1) {
-    const targetId = sameVersionNotices[0].notice_id;
-    const detail = await fetchUpdateNoticeDetail(
-      targetId,
-      options?.apiKey,
-      fetchImpl,
-    );
-    const publishedAt = detail.date ? detail.date.slice(0, 10) : undefined;
-    return parsePatchHtml(detail.contents, detail.url, {
-      titleOverride: detail.title,
-      publishedAt,
-      noticeId: targetId,
-      source: "nexon-api",
-    });
-  }
-
-  const fetched = await Promise.all(
-    sameVersionNotices.map(async (item) => {
-      const detail = await fetchUpdateNoticeDetail(
-        item.notice_id,
-        options?.apiKey,
-        fetchImpl,
-      );
-      const publishedAt = detail.date ? detail.date.slice(0, 10) : undefined;
-      return parsePatchHtml(detail.contents, detail.url, {
-        titleOverride: detail.title,
-        publishedAt,
-        noticeId: item.notice_id,
-        source: "nexon-api",
-      });
-    }),
-  );
-
-  return combineLiveSplitNotices(fetched, latestVersion!);
-}
-
-interface LiveNoticeLink {
-  noticeId: number;
-  url: string;
-  title: string;
+  const candidate = await inspectLatestLiveNoticeFromApi({
+    apiKey: options?.apiKey,
+    fetchImpl,
+  });
+  return loadLiveApiNoticeDetails(candidate, {
+    apiKey: options?.apiKey,
+    fetchImpl,
+    loadPreservedNotices: options?.loadPreservedNotices,
+  });
 }
 
 async function listLatestLiveNoticeLinksViaCrawl(
@@ -881,34 +1164,220 @@ async function listLatestLiveNoticeLinksViaCrawl(
   return links;
 }
 
+export async function inspectLatestLiveNoticeViaCrawl(
+  fetchImpl: typeof fetch = fetch,
+  proxyOptions?: CrawlProxyOptions,
+): Promise<LiveNoticeCrawlCandidate> {
+  const links = await listLatestLiveNoticeLinksViaCrawl(fetchImpl, proxyOptions);
+  const qualifyingLinks = links.filter((link) =>
+    isLivePatchNoticeTitle(link.title),
+  );
+  if (qualifyingLinks.length === 0) {
+    throw new Error(
+      "업데이트 목록 페이지에서 버전이 포함된 패치 공지를 찾지 못했습니다.",
+    );
+  }
+
+  const latestVersion = extractVersionFromTitle(qualifyingLinks[0].title)!;
+  const targetLinks = qualifyingLinks.filter(
+    (link) => extractVersionFromTitle(link.title) === latestVersion,
+  );
+
+  return {
+    source: "html-crawl",
+    version: latestVersion,
+    primaryTitle: targetLinks[0].title,
+    notices: targetLinks,
+  };
+}
+
+export interface FetchLatestLiveCrawlOptions extends CrawlProxyOptions {
+  /** 기존 메타에 저장된 동일 버전 공지 목록을 불러와 1페이지에서 밀려난 분리 공지를 보존합니다. */
+  loadPreservedNotices?: LoadPreservedNoticesFn;
+}
+
+async function mergePreservedLiveCrawlNotices(
+  links: LiveNoticeLink[],
+  version: string | null,
+  loadPreservedNotices?: LoadPreservedNoticesFn,
+): Promise<LiveNoticeLink[]> {
+  if (!version || !loadPreservedNotices) return links;
+
+  const merged = [...links];
+  const seenIds = new Set<number>();
+  const seenUrls = new Set<string>();
+  for (const link of merged) {
+    if (Number.isSafeInteger(link.noticeId) && link.noticeId > 0) {
+      seenIds.add(link.noticeId);
+    }
+    seenUrls.add(normalizeNoticeUrl(link.url));
+  }
+
+  const preserved = await loadPreservedNotices(version);
+  for (const prev of preserved) {
+    if (!prev?.title || !prev?.url) continue;
+    if (!isLivePatchNoticeTitle(prev.title)) continue;
+    if (extractVersionFromTitle(prev.title) !== version) continue;
+    if (!isAllowedCrawlProxyTarget(prev.url)) continue;
+
+    const noticeId = extractNoticeIdFromUrl(prev.url);
+    const normalizedUrl = normalizeNoticeUrl(prev.url);
+    if ((noticeId !== null && seenIds.has(noticeId)) || seenUrls.has(normalizedUrl)) {
+      continue;
+    }
+
+    if (noticeId !== null) seenIds.add(noticeId);
+    seenUrls.add(normalizedUrl);
+    merged.push({
+      noticeId: noticeId ?? 0,
+      url: prev.url,
+      title: prev.title,
+    });
+  }
+
+  return merged;
+}
+
+async function loadLiveCrawlNoticeDetails(
+  candidate: LiveNoticeCrawlCandidate,
+  fetchImpl: typeof fetch = fetch,
+  options?: FetchLatestLiveCrawlOptions,
+): Promise<FetchedPatchNotice> {
+  const targetLinks = await mergePreservedLiveCrawlNotices(
+    candidate.notices,
+    candidate.version,
+    options?.loadPreservedNotices,
+  );
+
+  if (targetLinks.length === 1 || !candidate.version) {
+    return fetchPatchNotice(targetLinks[0].url, fetchImpl, options);
+  }
+
+  const fetched = await Promise.all(
+    targetLinks.map((link) => fetchPatchNotice(link.url, fetchImpl, options)),
+  );
+  return combineLiveSplitNotices(fetched, candidate.version);
+}
+
 export async function fetchLatestLiveNoticeUrlViaCrawl(
   fetchImpl: typeof fetch = fetch,
   proxyOptions?: CrawlProxyOptions,
 ): Promise<string> {
-  const links = await listLatestLiveNoticeLinksViaCrawl(fetchImpl, proxyOptions);
-  return links[0].url;
+  const candidate = await inspectLatestLiveNoticeViaCrawl(
+    fetchImpl,
+    proxyOptions,
+  );
+  return candidate.notices[0].url;
 }
 
 export async function fetchLatestLiveNoticeViaCrawl(
   fetchImpl: typeof fetch = fetch,
-  proxyOptions?: CrawlProxyOptions,
+  options?: FetchLatestLiveCrawlOptions,
 ): Promise<FetchedPatchNotice> {
-  const links = await listLatestLiveNoticeLinksViaCrawl(fetchImpl, proxyOptions);
-  const latestVersion = extractVersionFromTitle(links[0].title);
-  const targetLinks = latestVersion
-    ? links.filter(
-        (link) => extractVersionFromTitle(link.title) === latestVersion,
-      )
-    : [links[0]];
+  const candidate = await inspectLatestLiveNoticeViaCrawl(fetchImpl, options);
+  return loadLiveCrawlNoticeDetails(candidate, fetchImpl, options);
+}
 
-  if (targetLinks.length === 1) {
-    return fetchPatchNotice(targetLinks[0].url, fetchImpl, proxyOptions);
+/**
+ * 1단계: 본섭 최신 업데이트 공지 목록 메타데이터만 조회합니다(상세 본문 미수집).
+ * Nexon Open API 실패 시 HTML 목록 크롤링으로 폴백하며, 점검/Cloudflare 오류를 그대로 전파합니다.
+ */
+export async function inspectLatestLiveNoticeWithFallback(
+  options: InspectLatestLiveNoticeOptions = {},
+): Promise<LiveNoticeCandidate> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const proxyOptions: CrawlProxyOptions = {
+    proxyUrl: options.proxyUrl,
+    proxyFetchImpl: options.proxyFetchImpl,
+  };
+
+  let apiError: unknown = null;
+  if (!options.preferCrawl) {
+    try {
+      return await inspectLatestLiveNoticeFromApi({
+        apiKey: options.apiKey,
+        fetchImpl,
+      });
+    } catch (err) {
+      apiError = err;
+      const message = err instanceof Error ? err.message : String(err);
+      console.warn(
+        `[fetcher] Nexon Open API 사용 불가 (${message}) — HTML 크롤링으로 폴백합니다.`,
+      );
+    }
   }
 
-  const fetched = await Promise.all(
-    targetLinks.map((link) => fetchPatchNotice(link.url, fetchImpl, proxyOptions)),
-  );
-  return combineLiveSplitNotices(fetched, latestVersion!);
+  try {
+    return await inspectLatestLiveNoticeViaCrawl(fetchImpl, proxyOptions);
+  } catch (crawlErr) {
+    if (isNexonMaintenanceError(apiError)) {
+      throw new GameMaintenanceError(apiError, crawlErr);
+    }
+    throw crawlErr;
+  }
+}
+
+export interface FetchLiveNoticeDetailsOptions extends CrawlProxyOptions {
+  apiKey?: string;
+  fetchImpl?: typeof fetch;
+  /** 기존 메타에 저장된 동일 버전 공지 목록을 불러와 1페이지에서 밀려난 분리 공지를 보존합니다. */
+  loadPreservedNotices?: LoadPreservedNoticesFn;
+}
+
+/**
+ * 2단계: 1단계에서 확보한 후보의 동일 버전 상세 공지 본문을 내려받아 파싱·병합합니다.
+ * 목록 요청을 반복하지 않으며, API 상세 조회 실패 시 후보 URL의 HTML 크롤링으로 폴백합니다.
+ */
+export async function fetchLiveNoticeDetails(
+  candidate: LiveNoticeCandidate,
+  options?: FetchLiveNoticeDetailsOptions,
+): Promise<FetchedPatchNotice> {
+  const fetchImpl = options?.fetchImpl ?? fetch;
+  const crawlOptions: FetchLatestLiveCrawlOptions = {
+    proxyUrl: options?.proxyUrl,
+    proxyFetchImpl: options?.proxyFetchImpl,
+    loadPreservedNotices: options?.loadPreservedNotices,
+  };
+
+  if (candidate.source === "html-crawl") {
+    return loadLiveCrawlNoticeDetails(candidate, fetchImpl, crawlOptions);
+  }
+
+  try {
+    return await loadLiveApiNoticeDetails(candidate, {
+      apiKey: options?.apiKey,
+      fetchImpl,
+      loadPreservedNotices: options?.loadPreservedNotices,
+    });
+  } catch (apiError) {
+    const message = apiError instanceof Error ? apiError.message : String(apiError);
+    console.warn(
+      `[fetcher] Nexon Open API 사용 불가 (${message}) — HTML 크롤링으로 폴백합니다.`,
+    );
+    const crawlCandidate: LiveNoticeCrawlCandidate = {
+      source: "html-crawl",
+      version: candidate.version,
+      primaryTitle: candidate.primaryTitle,
+      publishedAt: candidate.publishedAt,
+      notices: candidate.notices.map((item) => ({
+        noticeId: item.notice_id,
+        url: item.url || `https://maplestory.nexon.com/news/update/${item.notice_id}`,
+        title: item.title,
+      })),
+    };
+    try {
+      return await loadLiveCrawlNoticeDetails(
+        crawlCandidate,
+        fetchImpl,
+        crawlOptions,
+      );
+    } catch (crawlErr) {
+      if (isNexonMaintenanceError(apiError)) {
+        throw new GameMaintenanceError(apiError, crawlErr);
+      }
+      throw crawlErr;
+    }
+  }
 }
 
 export interface TestworldNoticeLink {
@@ -920,7 +1389,6 @@ export interface TestworldNoticeLink {
 const TESTWORLD_NON_PATCH_RE =
   /감사|테스터\s*보상|보상\s*지급|당첨|선정|설문|점검\s*안내|오픈\s*안내|종료\s*안내/;
 const TESTWORLD_PATCH_KEYWORD_RE = /릴리즈|업데이트|패치|마이너/;
-const TESTWORLD_VERSION_RE = /\d+\.\d+\.\d+(?:\(\d+\))?/;
 const TESTWORLD_PERIOD_TITLE_RE = /운영\s*기간/;
 const TESTWORLD_PERIOD_RANGE_RE =
   /(20\d{2})[.\-/](\d{1,2})[.\-/](\d{1,2})(?:\([^)]*\))?\s*[~–-]\s*(?:(20\d{2})[.\-/])?(\d{1,2})[.\-/](\d{1,2})/;
@@ -959,7 +1427,7 @@ export function extractTestworldOperationPeriod(
 export function isTestworldPatchNoticeTitle(title: string): boolean {
   const trimmed = title.trim();
   if (!trimmed) return false;
-  if (!TESTWORLD_VERSION_RE.test(trimmed)) return false;
+  if (!extractVersionFromTitle(trimmed)) return false;
   if (TESTWORLD_NON_PATCH_RE.test(trimmed)) return false;
   return TESTWORLD_PATCH_KEYWORD_RE.test(trimmed);
 }
@@ -990,7 +1458,7 @@ function parseTestworldMainHtml(
       }
     }
     if (!isTestworldPatchNoticeTitle(title)) return;
-    const version = title.match(TESTWORLD_VERSION_RE)?.[0];
+    const version = extractVersionFromTitle(title);
     if (version) notices.push({ url, title, version });
   });
 
@@ -1021,9 +1489,7 @@ export async function listLatestTestworldNotices(
 
 export interface FetchLatestTestworldOptions extends CrawlProxyOptions {
   /** 기존 메타에 저장된 동일 버전 공지 목록을 불러와 메인 위젯에서 밀려난 공지를 보존합니다. */
-  loadPreservedNotices?: (
-    version: string,
-  ) => Promise<Array<{ title: string; url: string }>>;
+  loadPreservedNotices?: LoadPreservedNoticesFn;
 }
 
 /** 최신 테스트월드 클라이언트 버전의 분리 공지(이벤트/컨텐츠/직업 등)를 합쳐 가져옵니다. */
@@ -1051,7 +1517,7 @@ export async function fetchLatestTestworldNotice(
       const normalizedUrl = prev.url.replace(/\/+$/, "");
       if (seenUrls.has(normalizedUrl)) continue;
       if (!isTestworldPatchNoticeTitle(prev.title)) continue;
-      const prevVersion = prev.title.match(TESTWORLD_VERSION_RE)?.[0];
+      const prevVersion = extractVersionFromTitle(prev.title);
       if (prevVersion && prevVersion !== latestVersion) continue;
       seenUrls.add(normalizedUrl);
       notices.push({
@@ -1130,6 +1596,8 @@ export interface FetchLiveNoticeOptions extends CrawlProxyOptions {
   preferCrawl?: boolean;
   apiKey?: string;
   fetchImpl?: typeof fetch;
+  /** 기존 메타에 저장된 동일 버전 공지 목록을 불러와 1페이지에서 밀려난 분리 공지를 보존합니다. */
+  loadPreservedNotices?: LoadPreservedNoticesFn;
 }
 
 export async function fetchLivePatchNoticeWithFallback(
@@ -1144,8 +1612,25 @@ export async function fetchLivePatchNoticeWithFallback(
     options.noticeId ??
     (options.url ? (extractNoticeIdFromUrl(options.url) ?? undefined) : undefined);
 
+  if (options.latest && !options.url && resolvedNoticeId === undefined) {
+    const candidate = await inspectLatestLiveNoticeWithFallback({
+      preferCrawl: options.preferCrawl,
+      apiKey: options.apiKey,
+      fetchImpl,
+      proxyUrl: options.proxyUrl,
+      proxyFetchImpl: options.proxyFetchImpl,
+    });
+    return fetchLiveNoticeDetails(candidate, {
+      apiKey: options.apiKey,
+      fetchImpl,
+      proxyUrl: options.proxyUrl,
+      proxyFetchImpl: options.proxyFetchImpl,
+      loadPreservedNotices: options.loadPreservedNotices,
+    });
+  }
+
   let apiError: unknown = null;
-  if (!options.preferCrawl && (options.latest || resolvedNoticeId !== undefined)) {
+  if (!options.preferCrawl && resolvedNoticeId !== undefined) {
     try {
       return await fetchPatchNoticeFromApi({
         noticeId: resolvedNoticeId,
@@ -1168,10 +1653,6 @@ export async function fetchLivePatchNoticeWithFallback(
       : undefined);
 
   try {
-    if (!targetUrl && options.latest) {
-      return await fetchLatestLiveNoticeViaCrawl(fetchImpl, proxyOptions);
-    }
-
     if (!targetUrl) {
       throw new Error("수집할 공지 URL 또는 notice_id를 확인할 수 없습니다.");
     }
