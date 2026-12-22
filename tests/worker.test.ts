@@ -1,8 +1,33 @@
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { CONTENT_SECURITY_POLICY } from "@/lib/csp";
 import worker from "@/worker";
+import {
+  collectInlineScriptHashes,
+  extractInlineScriptHashesFromHtml,
+  isExecutableScriptType,
+  updateHeadersCsp,
+} from "../scripts/sync-csp";
+
+function parseCspDirectives(csp: string): Map<string, string> {
+  const directives = new Map<string, string>();
+  for (const part of csp.split(";")) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const spaceIdx = trimmed.indexOf(" ");
+    if (spaceIdx === -1) {
+      directives.set(trimmed.toLowerCase(), "");
+    } else {
+      directives.set(
+        trimmed.slice(0, spaceIdx).toLowerCase(),
+        trimmed.slice(spaceIdx + 1).trim(),
+      );
+    }
+  }
+  return directives;
+}
 
 function createMockEnv() {
   const assetsFetch = vi.fn(async (req: Request) => {
@@ -45,32 +70,67 @@ describe("Cloudflare Worker (/version.json, asset caching, security headers)", (
     expect(verRes.headers.get("X-Content-Type-Options")).toBe("nosniff");
   });
 
-  it("serves a full CSP (not frame-ancestors only) synced with public/_headers and disables HTML caching", async () => {
+  it("serves a strict hash-based CSP without unsafe-inline in script-src, synced with headers", async () => {
     const { env } = createMockEnv();
-    const res = await worker.fetch(
-      new Request("https://maplepatch.yunyun.page/"),
-      env,
-    );
-    expect(res.headers.get("Cache-Control")).toBe(
-      "no-store, no-cache, must-revalidate",
-    );
-    const csp = res.headers.get("Content-Security-Policy");
-    expect(csp).toBe(CONTENT_SECURITY_POLICY);
-    expect(csp).toContain("default-src 'self'");
-    expect(csp).toContain("script-src 'self'");
-    expect(csp).toContain("https://static.cloudflareinsights.com");
-    expect(csp).toContain("object-src 'none'");
-    expect(csp).toContain("connect-src 'self'");
-    expect(csp).toContain("https://cloudflareinsights.com");
-    expect(csp).toContain("frame-ancestors 'self'");
+    for (const pathname of ["/", "/privacy/", "/terms/"]) {
+      const res = await worker.fetch(
+        new Request(`https://maplepatch.yunyun.page${pathname}`),
+        env,
+      );
+      expect(res.headers.get("Cache-Control")).toBe(
+        "no-store, no-cache, must-revalidate",
+      );
+      const csp = res.headers.get("Content-Security-Policy");
+      expect(csp).toBe(CONTENT_SECURITY_POLICY);
 
-    const headersFile = await readFile(
+      const directives = parseCspDirectives(csp ?? "");
+      const scriptSrc =
+        directives.get("script-src") ?? directives.get("default-src") ?? "";
+      const tokens = scriptSrc.split(/\s+/).filter(Boolean);
+      const hasUnsafeInline = tokens.includes("'unsafe-inline'");
+      const hasSha256Hash = tokens.some((t) =>
+        /^'sha256-[A-Za-z0-9+/]+=*'$/.test(t),
+      );
+
+      expect(hasUnsafeInline).toBe(false);
+      expect(hasSha256Hash).toBe(true);
+      expect(tokens).toContain("'self'");
+      expect(tokens).toContain("https://static.cloudflareinsights.com");
+      expect(directives.get("default-src")).toBe("'self'");
+      expect(directives.get("object-src")).toBe("'none'");
+      expect(directives.get("connect-src")).toContain("'self'");
+      expect(directives.get("connect-src")).toContain(
+        "https://cloudflareinsights.com",
+      );
+      expect(directives.get("frame-ancestors")).toBe("'self'");
+    }
+
+    const publicHeaders = await readFile(
       path.resolve(process.cwd(), "public/_headers"),
       "utf-8",
     );
-    expect(headersFile).toContain(
+    expect(publicHeaders).toContain(
       `Content-Security-Policy: ${CONTENT_SECURITY_POLICY}`,
     );
+
+    const distHeadersPath = path.resolve(process.cwd(), "dist/_headers");
+    if (existsSync(distHeadersPath)) {
+      const distHeaders = await readFile(distHeadersPath, "utf-8");
+      expect(distHeaders).toContain(
+        `Content-Security-Policy: ${CONTENT_SECURITY_POLICY}`,
+      );
+
+      const distHashes = await collectInlineScriptHashes(
+        path.resolve(process.cwd(), "dist"),
+      );
+      const directives = parseCspDirectives(CONTENT_SECURITY_POLICY);
+      const scriptTokens = (directives.get("script-src") ?? "")
+        .split(/\s+/)
+        .filter(Boolean);
+      for (const hash of distHashes) {
+        expect(scriptTokens).toContain(hash);
+      }
+    }
   });
 
   it("caches hashed /_astro/ assets immutably for one year", async () => {
@@ -100,6 +160,35 @@ describe("Cloudflare Worker (/version.json, asset caching, security headers)", (
     );
     expect(res.headers.get("Content-Security-Policy")).toBe(
       CONTENT_SECURITY_POLICY,
+    );
+  });
+});
+
+describe("build-time CSP hash synchronization helpers", () => {
+  it("hashes executable inline scripts and ignores external and ld+json scripts", () => {
+    const html = `
+      <!doctype html>
+      <html>
+        <head>
+          <script type="application/ld+json">{"@type":"WebSite"}</script>
+          <script src="/theme-init.js"></script>
+          <script>console.log("ok")</script>
+        </head>
+      </html>
+    `;
+    const hashes = extractInlineScriptHashesFromHtml(html);
+    expect(hashes).toHaveLength(1);
+    expect(hashes[0]).toMatch(/^'sha256-[A-Za-z0-9+/]+=*'$/);
+    expect(isExecutableScriptType(undefined)).toBe(true);
+    expect(isExecutableScriptType("module")).toBe(true);
+    expect(isExecutableScriptType("application/ld+json")).toBe(false);
+  });
+
+  it("replaces only the Content-Security-Policy line in _headers", () => {
+    const input = "/*\n  X-Frame-Options: SAMEORIGIN\n  Content-Security-Policy: default-src 'none'\n";
+    const updated = updateHeadersCsp(input, "default-src 'self'");
+    expect(updated).toBe(
+      "/*\n  X-Frame-Options: SAMEORIGIN\n  Content-Security-Policy: default-src 'self'\n",
     );
   });
 });

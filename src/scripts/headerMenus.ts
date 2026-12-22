@@ -1,31 +1,45 @@
 import { isThemeMode, setThemeMode } from "./theme";
 
-function closeThemeDrawer(): void {
+function closeThemeDrawer(
+  { restoreFocus = false }: { restoreFocus?: boolean } = {},
+): void {
   const drawer = document.getElementById("theme-drawer");
   const trigger = document.getElementById("theme-toggle-btn");
   if (!drawer || !trigger) return;
   if (drawer.getAttribute("data-open") === "true") {
+    const active = document.activeElement;
+    const focusWithin =
+      active !== null && (drawer.contains(active) || active === trigger);
+    if (restoreFocus && focusWithin) {
+      trigger.focus();
+    }
     drawer.setAttribute("data-open", "false");
     drawer.inert = true;
     trigger.setAttribute("aria-expanded", "false");
-    if (document.activeElement === trigger) trigger.blur();
   }
 }
 
-function closeVersionMenu(): void {
+function closeVersionMenu(
+  { restoreFocus = false }: { restoreFocus?: boolean } = {},
+): void {
   const menu = document.getElementById("version-menu");
   const btn = document.getElementById("version-toggle-btn");
   if (!menu || !btn) return;
   if (!menu.classList.contains("hidden")) {
+    const active = document.activeElement;
+    const focusWithin =
+      active !== null && (menu.contains(active) || active === btn);
+    if (restoreFocus && focusWithin) {
+      btn.focus();
+    }
     menu.classList.add("hidden");
     btn.setAttribute("aria-expanded", "false");
-    if (document.activeElement === btn) btn.blur();
   }
 }
 
 export function closeHeaderMenus(): void {
-  closeThemeDrawer();
-  closeVersionMenu();
+  closeThemeDrawer({ restoreFocus: false });
+  closeVersionMenu({ restoreFocus: false });
 }
 
 function toggleVersionMenu(): void {
@@ -33,7 +47,7 @@ function toggleVersionMenu(): void {
   const btn = document.getElementById("version-toggle-btn");
   if (!menu || !btn) return;
   const willOpen = menu.classList.contains("hidden");
-  if (willOpen) closeThemeDrawer();
+  if (willOpen) closeThemeDrawer({ restoreFocus: false });
   menu.classList.toggle("hidden", !willOpen);
   btn.setAttribute("aria-expanded", willOpen ? "true" : "false");
 }
@@ -43,7 +57,7 @@ function toggleThemeDrawer(): void {
   const trigger = document.getElementById("theme-toggle-btn");
   if (!drawer || !trigger) return;
   const nextOpen = drawer.getAttribute("data-open") !== "true";
-  if (nextOpen) closeVersionMenu();
+  if (nextOpen) closeVersionMenu({ restoreFocus: false });
   drawer.setAttribute("data-open", nextOpen ? "true" : "false");
   drawer.inert = !nextOpen;
   trigger.setAttribute("aria-expanded", nextOpen ? "true" : "false");
@@ -68,8 +82,8 @@ export function initHeaderMenus(): void {
 
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") {
-      closeThemeDrawer();
-      closeVersionMenu();
+      closeThemeDrawer({ restoreFocus: true });
+      closeVersionMenu({ restoreFocus: true });
     }
   });
 
@@ -110,8 +124,6 @@ export function initHeaderMenus(): void {
     } else if (e.key === "End") {
       e.preventDefault();
       items[items.length - 1].focus();
-    } else if (e.key === "Escape") {
-      toggle.focus();
     }
   });
 
@@ -122,10 +134,10 @@ export function initHeaderMenus(): void {
       e.target instanceof Node &&
       !themeWrap.contains(e.target)
     )
-      closeThemeDrawer();
+      closeThemeDrawer({ restoreFocus: false });
     const verWrap = document.getElementById("version-control-wrap");
     if (verWrap && e.target instanceof Node && !verWrap.contains(e.target))
-      closeVersionMenu();
+      closeVersionMenu({ restoreFocus: false });
   });
   document.addEventListener("focusin", function (e) {
     const themeWrap = document.getElementById("theme-control-wrap");
@@ -134,13 +146,13 @@ export function initHeaderMenus(): void {
       e.target instanceof Node &&
       !themeWrap.contains(e.target)
     )
-      closeThemeDrawer();
+      closeThemeDrawer({ restoreFocus: false });
     const verWrap = document.getElementById("version-control-wrap");
     if (verWrap && e.target instanceof Node && !verWrap.contains(e.target))
-      closeVersionMenu();
+      closeVersionMenu({ restoreFocus: false });
   });
   window.addEventListener("blur", function () {
-    closeThemeDrawer();
-    closeVersionMenu();
+    closeThemeDrawer({ restoreFocus: false });
+    closeVersionMenu({ restoreFocus: false });
   });
 }

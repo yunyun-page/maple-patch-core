@@ -78,7 +78,11 @@ npm run ingest -- --url https://maplestory.nexon.com/news/update/816 --version 1
 npm run ingest -- --latest --server test
 # 테섭 특정 공지 URL 수집 및 본섭-테섭 비교(Diff)
 npm run ingest -- --url https://maplestory.nexon.com/Testworld/Update/xxx --version 1.2.422 --server test
+# 본섭(--server live) 수집 시 --prev를 생략하면 직전 테섭 패치와 자동으로 비교(Diff)합니다 (사후 수정 공지 제외)
+npm run ingest -- --latest --server live
+# 비교 대상 수동 지정(--prev) 또는 자동 테섭 비교 비활성화(--no-auto-prev)
 npm run ingest -- --url https://maplestory.nexon.com/news/update/816 --version 1.2.421 --server live --prev 1.2.421-test
+npm run ingest -- --latest --server live --no-auto-prev
 ```
 
 ## 도메인 및 검색엔진(SEO) 설정

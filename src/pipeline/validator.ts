@@ -5,9 +5,10 @@ import {
   sortPatchItemsByBaseScore,
 } from "../algorithms/patchScoring";
 import {
-  findMatchingDiffForItem,
+  createDiffMatcher,
   inferRevisionKind,
   resolveDiffMeta,
+  type PreparedDiffMatcher,
 } from "@/algorithms/revisions";
 import { sanitizeSafeId } from "@/lib/safeId";
 import {
@@ -796,6 +797,7 @@ export function validateAndNormalizePatch(raw: unknown): ValidationResult {
   });
 
   // LLM이 root.diff_from_prev만 채우고 해당 카드의 item.diff_from_prev를 누락한 경우 자동 연결
+  let diffMatcher: PreparedDiffMatcher | null = null;
   const linkedItems = normalizedItems.map((item) => {
     if (item.diff_from_prev) {
       return item.changeType
@@ -805,9 +807,18 @@ export function validateAndNormalizePatch(raw: unknown): ValidationResult {
             changeType: inferRevisionKind(item.diff_from_prev),
           };
     }
-    const matched = findMatchingDiffForItem(item, normalizedDiffs);
-    if (!matched) return item;
-    const meta = resolveDiffMeta(matched, fallbackYear, referenceDate);
+    if (normalizedDiffs.length === 0) return item;
+    diffMatcher ??= createDiffMatcher(normalizedDiffs, {
+      fallbackYear,
+      referenceDateIso: referenceDate,
+      resolveMeta: true,
+    });
+    const matchedEntry = diffMatcher.findMatchEntry(item);
+    if (!matchedEntry) return item;
+    const matched = matchedEntry.diff;
+    const meta =
+      matchedEntry.meta ??
+      resolveDiffMeta(matched, fallbackYear, referenceDate);
     notes.push(
       `[사후 수정 항목 연결] ${item.id}: "${matched.summary}" (${meta.kind})`,
     );

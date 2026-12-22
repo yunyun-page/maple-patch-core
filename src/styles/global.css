@@ -718,6 +718,24 @@ body::-webkit-scrollbar,
   display: none;
 }
 
+/* Shared accessible scroll pane: inset :focus-visible ring prevents clipping
+   inside overflow-hidden parents while avoiding ring flash on pointer clicks. */
+.accessible-scroll-pane:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.accessible-scroll-pane:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* Preserve crisp top/bottom edges of the inset focus indicator when the inner
+   pane uses a vertical gradient mask-image (.rail-scroll-mask). */
+.accessible-scroll-pane-host:has(> .accessible-scroll-pane.rail-scroll-mask:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 /* Unified modal perimeter ring: hollow 2px stroke ONLY (zero interior bleed) */
 .modal-perimeter-ring {
   position: relative;
@@ -818,6 +836,49 @@ body::-webkit-scrollbar,
     padding-top: 0;
     padding-bottom: 0;
   }
+
+  #main-content > div {
+    transition: padding-top var(--motion-duration-base) var(--motion-ease);
+  }
+}
+
+/* Smoothly collapse patch masthead when entering desktop split view */
+.masthead-collapsible {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  margin-bottom: 0.75rem;
+  transition:
+    grid-template-rows var(--motion-duration-base) var(--motion-ease),
+    opacity var(--motion-duration-fast) ease,
+    margin-bottom var(--motion-duration-base) var(--motion-ease);
+}
+
+.masthead-collapsible[data-collapsed="true"] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  margin-bottom: 0;
+  pointer-events: none;
+}
+
+.masthead-collapsible-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+@keyframes view-surface-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.view-surface-enter {
+  animation: view-surface-in 0.18s var(--motion-ease) both;
 }
 
 /* Lightweight modal internal dock bars (avoid expensive backdrop-filter blur on moving cards) */

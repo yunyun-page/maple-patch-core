@@ -77,6 +77,92 @@ export function personaWhoLabel(
     : PERSONA_GROUP_LABEL[pi.group];
 }
 
+const IMPACT_SEVERITY_RANK: Record<PersonaImpact["impact"], number> = {
+  nerf: 0,
+  mixed: 1,
+  buff: 2,
+  neutral: 3,
+};
+
+export type PersonaBadgeInput = Pick<PersonaImpact, "group" | "job" | "impact">;
+
+export interface SlimPersonaBadgeSummary<
+  T extends PersonaBadgeInput = PersonaImpact,
+> {
+  primary: T | null;
+  extraCount: number;
+  hiddenHasNerf: boolean;
+  hiddenHasMixed: boolean;
+  overflowToneClass: string;
+  summaryText: string;
+  orderedImpacts: T[];
+}
+
+/** 페르소나 영향 1건을 `[영향] 대상` 형식의 평문 배지 문자열로 변환합니다. */
+export function formatPersonaBadgeText(pi: PersonaBadgeInput): string {
+  return `[${IMPACT_LABEL[pi.impact].label}] ${personaWhoLabel(pi)}`;
+}
+
+/**
+ * 슬림 레일 카드용 페르소나 배지를 선택합니다.
+ * 심각도 순(nerf > mixed > buff > neutral)으로 정렬하되 동률은 원본 순서를 유지합니다.
+ * preferredGroup이 주어지면 해당 그룹을 우선 배치합니다.
+ */
+export function selectSlimPersonaBadge<
+  T extends PersonaBadgeInput = PersonaImpact,
+>(
+  impacts: readonly T[],
+  preferredGroup?: PersonaGroup | null,
+): SlimPersonaBadgeSummary<T> {
+  if (impacts.length === 0) {
+    return {
+      primary: null,
+      extraCount: 0,
+      hiddenHasNerf: false,
+      hiddenHasMixed: false,
+      overflowToneClass: IMPACT_LABEL.neutral.toneClass,
+      summaryText: "",
+      orderedImpacts: [],
+    };
+  }
+
+  const orderedImpacts = impacts
+    .map((impact, index) => ({ impact, index }))
+    .sort((a, b) => {
+      if (preferredGroup) {
+        const aPref = a.impact.group === preferredGroup ? 0 : 1;
+        const bPref = b.impact.group === preferredGroup ? 0 : 1;
+        if (aPref !== bPref) return aPref - bPref;
+      }
+      const severityDiff =
+        IMPACT_SEVERITY_RANK[a.impact.impact] -
+        IMPACT_SEVERITY_RANK[b.impact.impact];
+      if (severityDiff !== 0) return severityDiff;
+      return a.index - b.index;
+    })
+    .map((entry) => entry.impact);
+
+  const primary = orderedImpacts[0];
+  const hidden = orderedImpacts.slice(1);
+  const hiddenHasNerf = hidden.some((pi) => pi.impact === "nerf");
+  const hiddenHasMixed = hidden.some((pi) => pi.impact === "mixed");
+  const overflowToneClass = hiddenHasNerf
+    ? IMPACT_LABEL.nerf.toneClass
+    : hiddenHasMixed
+      ? IMPACT_LABEL.mixed.toneClass
+      : IMPACT_LABEL.neutral.toneClass;
+
+  return {
+    primary,
+    extraCount: hidden.length,
+    hiddenHasNerf,
+    hiddenHasMixed,
+    overflowToneClass,
+    summaryText: orderedImpacts.map(formatPersonaBadgeText).join(" · "),
+    orderedImpacts,
+  };
+}
+
 /** 수정 공지 변경점 카테고리 키(예: "bm")를 한글 라벨로 변환합니다. 매핑이 없으면 원문 반환. */
 export function formatDiffCategoryLabel(raw: string): string {
   return raw in CATEGORY_LABEL ? CATEGORY_LABEL[raw as Category] : raw;
