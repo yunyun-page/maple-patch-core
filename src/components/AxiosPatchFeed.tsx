@@ -42,6 +42,49 @@ interface AxiosPatchFeedProps {
   activeTestPatch?: PatchIndexEntry | null;
 }
 
+export interface SearchShortcutEventLike {
+  key: string;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+  isComposing?: boolean;
+  target:
+    | EventTarget
+    | { tagName?: string; isContentEditable?: boolean }
+    | null;
+}
+
+export function isSearchShortcutEvent(
+  e: SearchShortcutEventLike,
+  isMobileModalOpen: boolean,
+): boolean {
+  if (
+    isMobileModalOpen ||
+    e.isComposing ||
+    !(e.ctrlKey || e.metaKey) ||
+    e.altKey ||
+    e.shiftKey ||
+    e.key.toLowerCase() !== "k"
+  ) {
+    return false;
+  }
+  const target = e.target as {
+    tagName?: string;
+    isContentEditable?: boolean;
+  } | null;
+  if (
+    target &&
+    (target.tagName === "INPUT" ||
+      target.tagName === "TEXTAREA" ||
+      target.tagName === "SELECT" ||
+      target.isContentEditable)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function AxiosPatchFeed({
   patch,
   lifecycle,
@@ -543,28 +586,11 @@ export function AxiosPatchFeed({
     handleCloseModal,
   ]);
 
-  // "/" focuses the search box (unless already typing, composing IME, or
-  // the mobile deck modal owns the screen with an inert background).
+  // Ctrl+K / Cmd+K focuses the search box (unless already typing, composing IME,
+  // or the mobile deck modal owns the screen with an inert background).
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (
-        e.key !== "/" ||
-        e.ctrlKey ||
-        e.metaKey ||
-        e.altKey ||
-        e.isComposing ||
-        isMobileModalOpen
-      ) {
-        return;
-      }
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.isContentEditable)
-      ) {
+      if (!isSearchShortcutEvent(e, isMobileModalOpen)) {
         return;
       }
       e.preventDefault();
