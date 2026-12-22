@@ -22,7 +22,7 @@ export function CategoryFilterStrip({
   return (
     <nav
       aria-label="카테고리 필터"
-      className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-0.5"
+      className="flex flex-wrap items-center gap-x-3.5 sm:gap-x-4 gap-y-2 pt-0.5"
     >
       {visibleCategories.map((c) => {
         const active = category === c.id;

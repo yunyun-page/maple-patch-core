@@ -81,7 +81,7 @@ const websiteJsonLdJson = websiteJsonLd
     <meta name="description" content={description} />
     {noindex && <meta name="robots" content="noindex, follow" />}
     <meta name="color-scheme" content="light dark" />
-    <meta id="meta-theme-color" name="theme-color" content="#17110E" />
+    <meta id="meta-theme-color" name="theme-color" content="#0E0E0E" />
     <link rel="canonical" href={canonicalUrl} />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
@@ -113,24 +113,7 @@ const websiteJsonLdJson = websiteJsonLd
       rel="stylesheet"
       href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"
     />
-    <script is:inline>
-      (function () {
-        try {
-          var raw = localStorage.getItem("maple_patch_theme_mode_v1");
-          var mode = raw === "dark" || raw === "light" ? raw : "system";
-          var isDark =
-            mode === "dark" ||
-            (mode === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
-          if (isDark) {
-            document.documentElement.classList.add("dark");
-          } else {
-            document.documentElement.classList.remove("dark");
-          }
-          var tc = document.getElementById("meta-theme-color");
-          if (tc) tc.setAttribute("content", isDark ? "#17110E" : "#FFF4E0");
-        } catch (e) {}
-      })();
-    </script>
+    <script is:inline src="/theme-init.js"></script>
   </head>
   <body class="font-sans antialiased min-h-screen overflow-x-clip transition-colors duration-300 selection:bg-[var(--accent)]/30">
     <a
@@ -329,7 +312,7 @@ const websiteJsonLdJson = websiteJsonLd
       </header>
 
       <!-- 중앙 메인 영역 -->
-      <main id="main-content" class="relative z-[1] w-full flex-1 overflow-x-clip">
+      <main id="main-content" tabindex="-1" class="relative z-[1] w-full flex-1 overflow-x-clip outline-none">
         <div
           class="pointer-events-none absolute top-0 right-0 w-[320px] sm:w-[440px] h-[200px] sm:h-[220px] halftone-corner"
           aria-hidden="true"

@@ -11,11 +11,12 @@
   --font-mono: "JetBrains Mono", "Pretendard Variable", Pretendard, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --bg-canvas: #FFF4E0;
-  --bg-surface: #FFF9EE;
-  --bg-card: #FFF9EE;
+  --bg-surface: #FFFBF3;
+  --bg-card: #FFFBF3;
   --bg-inset: #FFE9C4;
-  --bg-inset-soft: rgba(255, 233, 196, 0.72);
+  --bg-inset-soft: rgba(255, 233, 196, 0.58);
   --bg-accent-soft: #FFE9C4;
+  --rail-active-bg: #FFE9C4;
   --bg-elevated: #241A0C;
   --dock-bg: rgba(255, 244, 224, 0.92);
   --dock-border: #D7C3AE;
@@ -33,23 +34,25 @@
   --line-strong: var(--border-strong);
   --line-inner: rgba(215, 195, 174, 0.75);
 
-  --surface-bg: #FFF9EE;
-  --surface-strong: #FFF9EE;
+  --surface-bg: #FFFBF3;
+  --surface-strong: #FFFBF3;
   --pill-bg: #FFE9C4;
   --pill-hover: #F7DAB0;
   --pill-ink: #611200;
   --pill-active-bg: #A32D0C;
-  --pill-active-ink: #FFF9EE;
+  --pill-active-ink: #FFFBF3;
 
   /* Deep Rust (#A32D0C) passes WCAG AA (>= 6.5:1) for light-mode text accents;
      Halftone Orange (#EF6F26) is reserved for non-text strokes, bars, and dots. */
   --accent: #A32D0C;
   --accent-vivid: #EF6F26;
-  --accent-sun: #FFD23F;
-  --accent-sun-ink: #241A0C;
-  --accent-glow: rgba(239, 111, 38, 0.24);
-  --halftone-dot: rgba(239, 111, 38, 0.14);
-  --halftone-corner-dot: rgba(239, 111, 38, 0.16);
+  --accent-sun: #E6B93D;
+  --accent-glow: rgba(239, 111, 38, 0.22);
+  --badge-highlight-bg: rgba(239, 111, 38, 0.10);
+  --badge-highlight-border: rgba(163, 45, 12, 0.28);
+  --badge-highlight-ink: #8C2509;
+  --halftone-dot: rgba(239, 111, 38, 0.06);
+  --halftone-corner-dot: rgba(239, 111, 38, 0.10);
 
   /* Semantic status text colors (WCAG AA on Cream & Apricot) */
   --tone-positive: #1B6E3A;
@@ -75,54 +78,57 @@
 }
 
 /* =========================================================
-   Halftone Sun — Dark Palette (Ember Night)
-   Warm espresso-charcoal foundation + Sunburst & Coral accents
+   Halftone Sun — Dark Palette (Deep Obsidian)
+   Crisp neutral-obsidian surfaces + calm orange accents
    ========================================================= */
 :root.dark {
   color-scheme: dark;
-  --bg-canvas: #17110E;
-  --bg-surface: #221914;
-  --bg-card: #221914;
-  --bg-inset: #2E211A;
-  --bg-inset-soft: rgba(46, 33, 26, 0.75);
-  --bg-accent-soft: #3D2C22;
-  --bg-elevated: #3D2C22;
-  --dock-bg: rgba(23, 17, 14, 0.92);
-  --dock-border: #402B26;
+  --bg-canvas: #0E0E0E;
+  --bg-surface: #161616;
+  --bg-card: #161616;
+  --bg-inset: #1F1E1D;
+  --bg-inset-soft: rgba(255, 255, 255, 0.035);
+  --bg-accent-soft: rgba(239, 111, 38, 0.12);
+  --rail-active-bg: #22201E;
+  --bg-elevated: #262423;
+  --dock-bg: rgba(14, 14, 14, 0.92);
+  --dock-border: rgba(255, 255, 255, 0.10);
 
-  --text-primary: #FFF4E0;
-  --text-secondary: #D7C3AE;
-  --text-muted: #C2AA96;
-  --border-subtle: #402B26;
-  --border-strong: #917770;
-  --chip-border: #523931;
+  --text-primary: #F5F3EF;
+  --text-secondary: #C8C4BE;
+  --text-muted: #9C968F;
+  --border-subtle: rgba(255, 255, 255, 0.11);
+  --border-strong: rgba(255, 255, 255, 0.26);
+  --chip-border: rgba(255, 255, 255, 0.14);
   --ink-primary: var(--text-primary);
   --ink-secondary: var(--text-secondary);
   --ink-muted: var(--text-muted);
   --line: var(--border-subtle);
   --line-strong: var(--border-strong);
-  --line-inner: rgba(64, 43, 38, 0.9);
+  --line-inner: rgba(255, 255, 255, 0.09);
 
-  --surface-bg: #221914;
-  --surface-strong: #221914;
-  --pill-bg: #2E211A;
-  --pill-hover: #3D2C22;
-  --pill-ink: #FFE9C4;
-  --pill-active-bg: #FF8C52;
-  --pill-active-ink: #241A0C;
+  --surface-bg: #161616;
+  --surface-strong: #161616;
+  --pill-bg: #232220;
+  --pill-hover: #2E2C29;
+  --pill-ink: #EBE6DF;
+  --pill-active-bg: #EF6F26;
+  --pill-active-ink: #12100E;
 
-  --accent: #FF8C52;
+  --accent: #F28B50;
   --accent-vivid: #EF6F26;
-  --accent-sun: #FFD23F;
-  --accent-sun-ink: #241A0C;
-  --accent-glow: rgba(255, 140, 82, 0.22);
-  --halftone-dot: rgba(255, 210, 63, 0.08);
-  --halftone-corner-dot: rgba(239, 111, 38, 0.22);
+  --accent-sun: #DFB04A;
+  --accent-glow: rgba(239, 111, 38, 0.22);
+  --badge-highlight-bg: rgba(239, 111, 38, 0.13);
+  --badge-highlight-border: rgba(239, 111, 38, 0.36);
+  --badge-highlight-ink: #F7B385;
+  --halftone-dot: transparent;
+  --halftone-corner-dot: rgba(239, 111, 38, 0.08);
 
-  /* Semantic status text colors (WCAG AA on Ember Night cards) */
-  --tone-positive: #6EE79B;
-  --tone-negative: #FF8B6D;
-  --tone-warning: #FFD23F;
+  /* Semantic status text colors (calm & readable on Deep Obsidian) */
+  --tone-positive: #6EDB9B;
+  --tone-negative: #F48A73;
+  --tone-warning: #E5B869;
 }
 
 @layer base {
@@ -312,8 +318,8 @@
 
 :root.dark .ui-toast-card {
   box-shadow:
-    0 16px 36px -8px rgba(10, 6, 4, 0.65),
-    0 0 0 1px rgba(255, 140, 82, 0.12);
+    0 16px 36px -8px rgba(0, 0, 0, 0.68),
+    0 0 0 1px rgba(255, 255, 255, 0.06);
 }
 
 .ui-toast-accent {
@@ -594,15 +600,15 @@
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :root {
     --dock-bg: #FFF4E0;
-    --surface-bg: #FFF9EE;
-    --surface-strong: #FFF9EE;
-    --bg-card: #FFF9EE;
+    --surface-bg: #FFFBF3;
+    --surface-strong: #FFFBF3;
+    --bg-card: #FFFBF3;
   }
   :root.dark {
-    --dock-bg: #17110E;
-    --surface-bg: #221914;
-    --surface-strong: #221914;
-    --bg-card: #221914;
+    --dock-bg: #0E0E0E;
+    --surface-bg: #161616;
+    --surface-strong: #161616;
+    --bg-card: #161616;
   }
 }
 
@@ -619,6 +625,24 @@ body::-webkit-scrollbar,
   display: none;
 }
 
+/* Shared accessible scroll pane: inset :focus-visible ring prevents clipping
+   inside overflow-hidden parents while avoiding ring flash on pointer clicks. */
+.accessible-scroll-pane:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.accessible-scroll-pane:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* Preserve crisp top/bottom edges of the inset focus indicator when the inner
+   pane uses a vertical gradient mask-image (.rail-scroll-mask). */
+.accessible-scroll-pane-host:has(> .accessible-scroll-pane.rail-scroll-mask:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 /* Unified modal perimeter ring: hollow 2px stroke ONLY (zero interior bleed) */
 .modal-perimeter-ring {
   position: relative;
@@ -627,7 +651,7 @@ body::-webkit-scrollbar,
 }
 
 :root.dark .modal-perimeter-ring {
-  box-shadow: 0 24px 60px rgba(10, 6, 4, 0.68);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.68);
 }
 
 .modal-perimeter-ring::before {
@@ -719,6 +743,49 @@ body::-webkit-scrollbar,
     padding-top: 0;
     padding-bottom: 0;
   }
+
+  #main-content > div {
+    transition: padding-top var(--motion-duration-base) var(--motion-ease);
+  }
+}
+
+/* Smoothly collapse patch masthead when entering desktop split view */
+.masthead-collapsible {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  margin-bottom: 0.75rem;
+  transition:
+    grid-template-rows var(--motion-duration-base) var(--motion-ease),
+    opacity var(--motion-duration-fast) ease,
+    margin-bottom var(--motion-duration-base) var(--motion-ease);
+}
+
+.masthead-collapsible[data-collapsed="true"] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  margin-bottom: 0;
+  pointer-events: none;
+}
+
+.masthead-collapsible-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+@keyframes view-surface-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.view-surface-enter {
+  animation: view-surface-in 0.18s var(--motion-ease) both;
 }
 
 /* Lightweight modal internal dock bars (avoid expensive backdrop-filter blur on moving cards) */
@@ -756,7 +823,7 @@ body::-webkit-scrollbar,
   will-change: transform, opacity;
 }
 
-/* Left rail full-bleed Vertical Tab rows */
+/* Left rail flat full-bleed rows */
 .rail-card {
   position: relative;
   border-radius: 0;
@@ -772,18 +839,9 @@ body::-webkit-scrollbar,
 .rail-card-active {
   position: relative;
   border-radius: 0;
-  border-bottom: 1px solid var(--accent-vivid);
-  background: var(--bg-accent-soft);
-}
-
-.rail-card-active::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 3px;
-  background: var(--accent-vivid);
+  border-bottom: 1px solid var(--line);
+  background: var(--rail-active-bg);
+  transition: background-color 0.14s ease;
 }
 
 #detail-rail-list .rail-card-active {
@@ -794,7 +852,18 @@ body::-webkit-scrollbar,
 }
 
 .rail-pinned-header {
+  border-radius: 0;
+  background: var(--bg-surface);
   border-bottom: 1px solid var(--line);
+  transition: background-color 0.14s ease;
+}
+
+.rail-pinned-header:hover {
+  background: var(--bg-inset);
+}
+
+.rail-pinned-header.rail-card-active {
+  background: var(--rail-active-bg);
 }
 
 /* Center 1px vertical divider with matching 32px bottom fadeout */
@@ -951,8 +1020,7 @@ body::-webkit-scrollbar,
 
   .obs-trigger-indicator,
   .drawer-btn::after,
-  .footer-ghost-btn::after,
-  .rail-card-active::before {
+  .footer-ghost-btn::after {
     background: Highlight;
   }
 }

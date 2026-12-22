@@ -91,7 +91,7 @@ export function PlayerProfileBar({
 
   return (
     <div
-      className={compact ? "mt-2 space-y-2" : "space-y-2"}
+      className={compact ? "mt-2 space-y-2" : "mt-2.5 space-y-2"}
       aria-label="플레이어 맞춤 랭킹 설정"
     >
       {/* Compact single-row summary & controls */}

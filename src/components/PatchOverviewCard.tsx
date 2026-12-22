@@ -45,7 +45,7 @@ export function PatchOverviewCard({
     >
       <div className="halftone-strip bg-[var(--bg-inset-soft)] px-5 sm:px-6 py-3.5 border-b ui-divider flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-[var(--accent-sun)] text-xs font-bold tracking-[-0.01em] text-[var(--accent-sun-ink)]">
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-md border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] text-xs font-bold tracking-[-0.01em] text-[var(--badge-highlight-ink)]">
             패치 전체 요약
           </span>
           {lifecycle && (
@@ -69,6 +69,7 @@ export function PatchOverviewCard({
           )}
         </div>
         <button
+          id="patch-overview-open-btn"
           type="button"
           onClick={onOpen}
           aria-label="패치 전체 요약 자세히 보기"

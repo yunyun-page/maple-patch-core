@@ -138,7 +138,7 @@ export function buildPatchDetailSlide(
                   {item.balance_analysis.job} · {item.balance_analysis.skill}
                 </div>
                 {item.balance_analysis.theoretical_damage_delta_pct !== null && (
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-[var(--accent-sun)] text-sm sm:text-base font-bold tabular-nums text-[var(--accent-sun-ink)] shrink-0">
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-md border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] text-sm sm:text-base font-bold tabular-nums text-[var(--badge-highlight-ink)] shrink-0">
                     이론 총딜{" "}
                     {item.balance_analysis.theoretical_damage_delta_pct > 0
                       ? "+"
@@ -179,7 +179,7 @@ export function buildPatchDetailSlide(
                 <div className="min-w-0 text-[0.9375rem] sm:text-base font-bold ui-ink ko-wrap">
                   {item.bm_cost_breakdown.item_name}
                 </div>
-                <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-[var(--accent-sun)] text-base sm:text-lg font-bold tabular-nums text-[var(--accent-sun-ink)] shrink-0">
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-md border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] text-base sm:text-lg font-bold tabular-nums text-[var(--badge-highlight-ink)] shrink-0">
                   {formatKrw(item.bm_cost_breakdown.max_milestone_total)}
                 </span>
               </div>
