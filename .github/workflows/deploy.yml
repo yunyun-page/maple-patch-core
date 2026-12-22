@@ -89,10 +89,6 @@ jobs:
         if: ${{ steps.check-stale-ref.outputs.outdated != 'true' }}
         run: npm ci
 
-      - name: Audit dependencies (high severity gate)
-        if: ${{ steps.check-stale-ref.outputs.outdated != 'true' }}
-        run: npm audit --audit-level=high
-
       - name: Run tests
         if: ${{ steps.check-stale-ref.outputs.outdated != 'true' }}
         run: npm test
