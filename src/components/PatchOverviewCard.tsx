@@ -1,4 +1,5 @@
-import { memo } from "react";
+import { memo, useMemo } from "react";
+import { aggregatePatchPersonaImpacts } from "@/algorithms/personaImpact";
 import {
   formatDiffCategoryLabel,
   revisionKindLabel,
@@ -7,6 +8,7 @@ import {
 import type { PatchFeedSummary } from "@/lib/feedSummary";
 import type { PatchLifecycleInfo } from "@/lib/patchCycle";
 import type { PatchIndexEntry } from "@/lib/schema";
+import { PersonaImpactStrip } from "./PersonaImpactStrip";
 
 interface PatchOverviewCardProps {
   patch: PatchFeedSummary;
@@ -26,6 +28,10 @@ export const PatchOverviewCard = memo(function PatchOverviewCard({
   onOpen,
 }: PatchOverviewCardProps) {
   const diffs = patch.diff_from_prev ?? [];
+  const impactSummary = useMemo(
+    () => aggregatePatchPersonaImpacts(patch.items),
+    [patch.items],
+  );
   const statusToneClass =
     lifecycle?.status === "active"
       ? "text-[var(--tone-positive)]"
@@ -74,12 +80,12 @@ export const PatchOverviewCard = memo(function PatchOverviewCard({
         </button>
       </div>
 
-      <div className="px-5 sm:px-6 py-2">
-        <ol className="divide-y divide-[var(--line-inner)] text-[0.9375rem] leading-[1.65] ui-ink">
+      <div className="px-5 sm:px-6 py-1.5">
+        <ol className="divide-y divide-[var(--line-inner)] text-[0.9375rem] leading-[1.6] ui-ink">
           {patch.tldr.map((line, idx) => (
             <li
               key={idx}
-              className="grid grid-cols-[1.75rem_1fr] items-baseline gap-x-2.5 py-3"
+              className="grid grid-cols-[1.75rem_1fr] items-baseline gap-x-2.5 py-2.5"
             >
               <span className="text-[0.8125rem] font-extrabold tabular-nums text-[var(--accent)]">
                 0{idx + 1}
@@ -89,6 +95,15 @@ export const PatchOverviewCard = memo(function PatchOverviewCard({
           ))}
         </ol>
       </div>
+
+      {impactSummary.segments.length > 0 && (
+        <PersonaImpactStrip
+          summary={impactSummary}
+          className={`mx-5 sm:mx-6 border-t ui-divider py-2.5 ${
+            diffs.length === 0 ? "mb-2" : ""
+          }`}
+        />
+      )}
 
       {diffs.length > 0 && (
         <div className="mx-5 sm:mx-6 mb-5 mt-1 border-t ui-divider pt-3.5 space-y-2 text-[0.8125rem] leading-[1.6]">

@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { LG_MEDIA_QUERY, useMediaQuery } from "@/hooks/useMediaQuery";
+import { aggregatePatchPersonaImpacts } from "@/algorithms/personaImpact";
 import { rankPatchItems } from "@/algorithms/ranking";
 import {
   buildSearchIndex,
@@ -19,6 +20,7 @@ import { resolveItemRevisionMap } from "@/algorithms/revisions";
 import type { PatchLifecycleInfo } from "@/lib/patchCycle";
 import {
   CATEGORY_LABEL,
+  IMPACT_LABEL,
   revisionKindLabel,
   revisionToneClass,
 } from "@/lib/labels";
@@ -285,6 +287,26 @@ export function AxiosPatchFeed({
   );
 
   const displayUpdatedAt = patch.updatedAt;
+  const impactSummary = useMemo(
+    () => aggregatePatchPersonaImpacts(patch.items),
+    [patch.items],
+  );
+  const pinnedPolarityParts = useMemo(() => {
+    const parts: Array<{ key: "nerf" | "mixed" | "buff" | "neutral"; count: number }> = [];
+    if (impactSummary.totals.nerf > 0) {
+      parts.push({ key: "nerf", count: impactSummary.totals.nerf });
+    }
+    if (impactSummary.totals.mixed > 0) {
+      parts.push({ key: "mixed", count: impactSummary.totals.mixed });
+    }
+    if (impactSummary.totals.buff > 0) {
+      parts.push({ key: "buff", count: impactSummary.totals.buff });
+    }
+    if (parts.length === 0 && impactSummary.totals.neutral > 0) {
+      parts.push({ key: "neutral", count: impactSummary.totals.neutral });
+    }
+    return parts;
+  }, [impactSummary]);
 
   const categoryCounts = useMemo<Record<CategoryFilter, number>>(() => {
     let revised = 0;
@@ -1160,15 +1182,44 @@ export function AxiosPatchFeed({
                       v{patch.version} · {sortedAll.length}개
                     </span>
                   </div>
-                  <span
-                    className={`mt-1.5 block truncate text-[0.9375rem] leading-[1.35] tracking-[-0.02em] ${
-                      overviewOpen
-                        ? "ui-ink font-bold"
-                        : "ui-ink-sub font-semibold group-hover:ui-ink"
-                    }`}
-                  >
-                    {patch.title}
-                  </span>
+                  <div className="mt-1.5 flex items-center justify-between gap-2">
+                    <span
+                      className={`min-w-0 truncate text-[0.9375rem] leading-[1.35] tracking-[-0.02em] ${
+                        overviewOpen
+                          ? "ui-ink font-bold"
+                          : "ui-ink-sub font-semibold group-hover:ui-ink"
+                      }`}
+                    >
+                      {patch.title}
+                    </span>
+                    {pinnedPolarityParts.length > 0 && (
+                      <span
+                        className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold tabular-nums"
+                        aria-label={pinnedPolarityParts
+                          .map((p) => `${IMPACT_LABEL[p.key].label} ${p.count}`)
+                          .join(", ")}
+                      >
+                        {pinnedPolarityParts.map((part, idx) => (
+                          <span
+                            key={part.key}
+                            className="inline-flex items-center gap-1"
+                          >
+                            {idx > 0 && (
+                              <span
+                                className="ui-ink-muted opacity-60"
+                                aria-hidden="true"
+                              >
+                                ·
+                              </span>
+                            )}
+                            <span className={IMPACT_LABEL[part.key].toneClass}>
+                              {IMPACT_LABEL[part.key].label} {part.count}
+                            </span>
+                          </span>
+                        ))}
+                      </span>
+                    )}
+                  </div>
                 </button>
               )}
               <div className="relative flex min-h-0 flex-1">

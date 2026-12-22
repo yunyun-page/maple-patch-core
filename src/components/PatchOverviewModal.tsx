@@ -1,7 +1,11 @@
+import { aggregatePatchPersonaImpacts } from "@/algorithms/personaImpact";
 import {
   CATEGORY_LABEL,
+  IMPACT_LABEL,
   formatDiffCategoryLabel,
+  personaWhoLabel,
   revisionKindLabel,
+  selectPersonaBadges,
 } from "@/lib/labels";
 import {
   resolveDiffMeta,
@@ -11,6 +15,7 @@ import {
 import type { PatchLifecycleInfo } from "@/lib/patchCycle";
 import type { PatchItem, PatchSummary } from "@/lib/schema";
 import type { ModalSlideData } from "./ModalDialogShell";
+import { PersonaImpactStrip } from "./PersonaImpactStrip";
 
 export function buildPatchOverviewSlide(
   patch: PatchSummary,
@@ -21,6 +26,7 @@ export function buildPatchOverviewSlide(
 ): ModalSlideData {
   const displayUpdatedAt = resolvePatchUpdatedAt(patch);
   const fallbackYear = patch.publishedAt.slice(0, 4);
+  const impactSummary = aggregatePatchPersonaImpacts(patch.items);
 
   const header = (
     <div className="space-y-1.5">
@@ -114,6 +120,13 @@ export function buildPatchOverviewSlide(
         </ol>
       </section>
 
+      {/* Persona Impact Summary */}
+      {impactSummary.segments.length > 0 && (
+        <section className="border-t ui-divider pt-5">
+          <PersonaImpactStrip summary={impactSummary} />
+        </section>
+      )}
+
       {/* Revision Diffs */}
       {patch.diff_from_prev.length > 0 && (
         <section className="border-t ui-divider pt-6">
@@ -171,17 +184,49 @@ export function buildPatchOverviewSlide(
         <ul className="divide-y divide-[var(--line-inner)]">
           {items.map((item) => {
             const rev = revisionMap?.get(item.id);
+            const personaBadges = selectPersonaBadges(item.persona_impacts, 2);
             return (
               <li key={item.id}>
                 <button
                   type="button"
                   onClick={() => onSelectItem(item.id)}
-                  className="w-full py-3 flex items-center justify-between gap-3 text-left group cursor-pointer"
+                  className="w-full py-3 flex items-start justify-between gap-3 text-left group cursor-pointer"
                 >
-                  <span className="min-w-0 block text-[0.9375rem] font-medium ui-ink ko-wrap group-hover:text-[var(--accent)] transition-colors">
-                    {item.title}
-                  </span>
-                  <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <span className="block text-[0.9375rem] font-medium ui-ink ko-wrap group-hover:text-[var(--accent)] transition-colors">
+                      {item.title}
+                    </span>
+                    {personaBadges.visible.length > 0 && (
+                      <div
+                        className="flex flex-wrap items-center gap-1.5"
+                        title={personaBadges.summaryText}
+                      >
+                        {personaBadges.visible.map((pi, idx) => {
+                          const imp = IMPACT_LABEL[pi.impact];
+                          const who = personaWhoLabel(pi);
+                          return (
+                            <span
+                              key={`${pi.group}-${pi.job ?? ""}-${pi.impact}-${idx}`}
+                              className={`inline-flex max-w-full items-center px-2 py-0.5 rounded-md bg-[var(--pill-bg)] text-xs font-bold ${imp.toneClass}`}
+                            >
+                              <span className="truncate">
+                                [{imp.label}]{" "}
+                                <span className="ui-ink font-semibold">{who}</span>
+                              </span>
+                            </span>
+                          );
+                        })}
+                        {personaBadges.extraCount > 0 && (
+                          <span
+                            className={`inline-flex shrink-0 items-center px-1.5 py-0.5 rounded-md bg-[var(--pill-bg)] text-xs font-semibold tabular-nums ${personaBadges.overflowToneClass}`}
+                          >
+                            +{personaBadges.extraCount}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0 pt-0.5">
                     {rev && (
                       <span
                         className={`text-xs font-semibold px-2 py-0.5 rounded-md bg-[var(--pill-bg)] tabular-nums ${
