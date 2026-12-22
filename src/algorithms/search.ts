@@ -33,26 +33,34 @@ export function normalizeSearchText(text: string): string {
  */
 export function decomposeChoseong(text: string): string {
   let out = "";
-  for (const ch of text) {
-    const code = ch.codePointAt(0) ?? 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
     if (code >= 0xac00 && code <= 0xd7a3) {
       out += CHOSEONG[Math.floor((code - 0xac00) / 588)];
-    } else if (CHOSEONG_SET.has(ch)) {
-      out += ch;
-    } else if (/[a-z0-9]/i.test(ch)) {
-      out += ch.toLowerCase();
+    } else if (code >= 0x3131 && code <= 0x314e && CHOSEONG_SET.has(text[i])) {
+      out += text[i];
+    } else if ((code >= 48 && code <= 57) || (code >= 97 && code <= 122)) {
+      out += text[i];
+    } else if (code >= 65 && code <= 90) {
+      out += String.fromCharCode(code + 32);
     }
   }
   return out;
 }
 
 function hasChoseong(token: string): boolean {
-  return Array.from(token).some((ch) => CHOSEONG_SET.has(ch));
+  for (let i = 0; i < token.length; i++) {
+    if (CHOSEONG_SET.has(token[i])) return true;
+  }
+  return false;
 }
 
 function isPureChoseong(token: string): boolean {
-  const chars = Array.from(token);
-  return chars.length > 0 && chars.every((ch) => CHOSEONG_SET.has(ch));
+  if (token.length === 0) return false;
+  for (let i = 0; i < token.length; i++) {
+    if (!CHOSEONG_SET.has(token[i])) return false;
+  }
+  return true;
 }
 
 /**
@@ -207,6 +215,19 @@ export const SEARCH_SYNONYMS: Record<string, readonly string[]> = {
   dva: ["dva", "디바"],
   몬파핸즈: ["몬스터파크핸즈"],
   아스트라: ["아스트라보조무기", "아스트라"],
+
+  // 영향(버프/너프)·유저 세그먼트(스펙/플레이 스타일)
+  너프: ["하향"],
+  버프: ["상향"],
+  복합영향: ["복합"],
+  유지: ["변동없음"],
+  중스펙: ["중간스펙"],
+  뉴비: ["저스펙", "메린이"],
+  복귀: ["저스펙", "메린이"],
+  초보: ["저스펙", "메린이"],
+  보스돌이: ["멀티월드보돌", "주간보스"],
+  주보돌이: ["멀티월드보돌", "주간보스"],
+  엔드스펙: ["고스펙"],
 };
 
 /** Legacy single-target alias map preserved for backward compatibility. */
@@ -230,6 +251,10 @@ export const CHOSEONG_ALIASES: Record<string, readonly string[]> = {
   ㅁㅍ: ["메이플포인트", "메포"],
   ㅈㅂ: ["직업변경권", "직업변경"],
   ㅊㅅ: ["챌린저스월드", "체인지스크롤"],
+  ㄴㅍ: ["하향"],
+  ㅂㅍ: ["상향"],
+  ㄴㅂ: ["저스펙", "메린이"],
+  ㅁㄹㅇ: ["메린이", "저스펙"],
 };
 
 const NORMALIZED_SYNONYMS = new Map<string, readonly string[]>(
@@ -289,10 +314,10 @@ function addField(
   weight: number,
   highPrecision: boolean,
   ...texts: Array<string | undefined | null>
-) {
+): string {
   const joined = texts.filter(Boolean).join(" ");
   const text = normalizeSearchText(joined);
-  if (!text) return;
+  if (!text) return "";
   const wordChoseongs = highPrecision
     ? joined
         .split(/[\s·,\./\-()\[\]{}'"'‘’“”~:;!?]+/)
@@ -306,9 +331,14 @@ function addField(
     highPrecision,
     wordChoseongs,
   });
+  return text;
 }
 
-/** Precompute the weighted, normalized search index for every patch item. */
+/**
+ * Precompute the weighted, normalized search index for every patch item.
+ * Fields MUST be appended in non-increasing weight order so `searchItems`
+ * can safely short-circuit once `best >= field.weight`.
+ */
 export function buildSearchIndex(
   patch: PatchSummary,
   revisionMap: Map<string, ResolvedItemRevision>,
@@ -318,7 +348,7 @@ export function buildSearchIndex(
   for (const item of patch.items) {
     const fields: SearchField[] = [];
 
-    addField(fields, 100, true, item.title);
+    const normalizedTitle = addField(fields, 100, true, item.title);
     if (item.balance_analysis) {
       addField(
         fields,
@@ -329,7 +359,7 @@ export function buildSearchIndex(
       );
     }
     if (item.subtitle) addField(fields, 50, false, item.subtitle);
-    addField(fields, 35, false, item.summary);
+    const normalizedSummary = addField(fields, 35, false, item.summary);
     addField(fields, 30, false, ...item.warnings);
     addField(fields, 25, false, ...item.details);
 
@@ -405,8 +435,8 @@ export function buildSearchIndex(
     );
 
     index.set(item.id, {
-      title: normalizeSearchText(item.title),
-      summary: normalizeSearchText(item.summary),
+      title: normalizedTitle,
+      summary: normalizedSummary,
       fields,
     });
   }
@@ -414,44 +444,80 @@ export function buildSearchIndex(
   return index;
 }
 
-function matchFieldWeight(token: string, field: SearchField): number {
-  if (field.text.includes(token)) return field.weight;
+interface CompiledQueryToken {
+  raw: string;
+  synonyms: readonly string[] | undefined;
+  isPureChoseong: boolean;
+  aliasTargets: readonly string[] | undefined;
+  mixedChoseong: string | null;
+}
 
-  const synonyms = NORMALIZED_SYNONYMS.get(token);
-  if (synonyms && synonyms.some((syn) => field.text.includes(syn))) {
-    return field.weight * 0.9;
+function compileQueryToken(token: string): CompiledQueryToken {
+  const pureChoseong = isPureChoseong(token);
+  let mixedChoseong: string | null = null;
+  if (!pureChoseong && hasChoseong(token)) {
+    const decomposed = decomposeChoseong(token);
+    if (decomposed.length >= 2) {
+      mixedChoseong = decomposed;
+    }
+  }
+  return {
+    raw: token,
+    synonyms: NORMALIZED_SYNONYMS.get(token),
+    isPureChoseong: pureChoseong,
+    aliasTargets:
+      pureChoseong && token.length >= 2
+        ? NORMALIZED_CHOSEONG_ALIASES.get(token)
+        : undefined,
+    mixedChoseong,
+  };
+}
+
+function matchFieldWeight(token: CompiledQueryToken, field: SearchField): number {
+  if (field.text.includes(token.raw)) return field.weight;
+
+  if (token.synonyms) {
+    for (let i = 0; i < token.synonyms.length; i++) {
+      if (field.text.includes(token.synonyms[i])) {
+        return field.weight * 0.9;
+      }
+    }
   }
 
-  if (isPureChoseong(token)) {
-    if (token.length < 2) return 0;
+  if (token.isPureChoseong) {
+    if (token.raw.length < 2) return 0;
 
     // 1. Curated pure-choseong alias match (e.g. "ㅂㅁ" -> "보우마스터")
-    const aliasTargets = NORMALIZED_CHOSEONG_ALIASES.get(token);
-    if (aliasTargets && aliasTargets.some((t) => field.text.includes(t))) {
-      return field.weight * 0.85;
+    if (token.aliasTargets) {
+      for (let i = 0; i < token.aliasTargets.length; i++) {
+        if (field.text.includes(token.aliasTargets[i])) {
+          return field.weight * 0.85;
+        }
+      }
     }
 
     // 2. Contiguous choseong substring match on any field
-    if (field.choseong.includes(token)) {
+    if (field.choseong.includes(token.raw)) {
       return field.weight * 0.5;
     }
 
     // 3. Bounded subsequence only inside single words of high-precision fields
-    if (
-      field.highPrecision &&
-      field.wordChoseongs.some((wc) => isBoundedSubsequence(token, wc, 2))
-    ) {
-      return field.weight * 0.5;
+    if (field.highPrecision) {
+      for (let i = 0; i < field.wordChoseongs.length; i++) {
+        if (isBoundedSubsequence(token.raw, field.wordChoseongs[i], 2)) {
+          return field.weight * 0.5;
+        }
+      }
     }
 
     return 0;
   }
 
-  if (hasChoseong(token)) {
-    const choseong = decomposeChoseong(token);
-    if (choseong.length >= 2 && field.choseong.includes(choseong)) {
-      return field.weight * 0.5;
-    }
+  if (
+    token.mixedChoseong !== null &&
+    field.choseong.includes(token.mixedChoseong)
+  ) {
+    return field.weight * 0.5;
   }
 
   return 0;
@@ -470,6 +536,7 @@ export function searchItems<T extends { id: string }>(
   const tokens = tokenizeSearchQuery(query);
   if (tokens.length === 0) return [...items];
 
+  const compiledTokens = tokens.map(compileQueryToken);
   const phrase = tokens.length >= 2 ? normalizeSearchText(query) : "";
   const scored: Array<{ item: T; score: number; order: number }> = [];
 
@@ -478,9 +545,10 @@ export function searchItems<T extends { id: string }>(
     if (!entry) return;
 
     let total = 0;
-    for (const token of tokens) {
+    for (const token of compiledTokens) {
       let best = 0;
       for (const field of entry.fields) {
+        if (best >= field.weight) break;
         const w = matchFieldWeight(token, field);
         if (w > best) best = w;
       }

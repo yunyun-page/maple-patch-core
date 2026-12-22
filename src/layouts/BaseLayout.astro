@@ -110,9 +110,19 @@ const websiteJsonLdJson = websiteJsonLd
       crossorigin=""
     />
     <link
+      id="pretendard-stylesheet"
       rel="stylesheet"
       href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"
+      crossorigin="anonymous"
+      media="print"
     />
+    <noscript>
+      <link
+        rel="stylesheet"
+        href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"
+        crossorigin="anonymous"
+      />
+    </noscript>
     <script is:inline src="/theme-init.js"></script>
   </head>
   <body class="font-sans antialiased min-h-screen overflow-x-clip transition-colors duration-300 selection:bg-[var(--accent)]/30">
@@ -219,6 +229,7 @@ const websiteJsonLdJson = websiteJsonLd
                       return (
                         <a
                           href={`/patches/${p.id}`}
+                          data-patch-base-href={`/patches/${p.id}`}
                           role="menuitem"
                           aria-current={active ? "true" : undefined}
                           class={`flex flex-col gap-0.5 py-2.5 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--accent)] ${

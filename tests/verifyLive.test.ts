@@ -4,8 +4,11 @@ import {
   type LiveVerificationInput,
 } from "@/lib/verifyLive";
 import {
+  DEFAULT_INTERVAL_SECONDS,
+  DEFAULT_MAX_ATTEMPTS,
   buildIdCoversExpectedSha,
   parseBuildIdFromVersionJson,
+  parseVerifyArgs,
   verifyLiveTarget,
   type GitCommandRunner,
 } from "../scripts/verify-live";
@@ -13,6 +16,10 @@ import {
 const SHA = "bdbb2966e88f68f2248db8d19a9c6e6511e7b11c";
 const NEWER_SHA = "9999999999999999999999999999999999999999";
 const OLDER_SHA = "084ccc9cc6395802bd1680e69e785169d8b80115";
+
+// 병렬 테스트 실행 시 타이머 지터를 감안한 넉넉한 wall-clock 상한입니다.
+// 동시성 자체는 각 테스트의 maxInFlight 단언으로 검증합니다.
+const MAX_ELAPSED_MS = 2_000;
 
 const PASSING: LiveVerificationInput = {
   expectedSha: SHA,
@@ -334,19 +341,25 @@ describe("verifyLiveTarget", () => {
     expect(result.attempts).toBe(1);
     expect(maxInFlight).toBe(2);
     expect(fetchCalls).toBe(0);
-    // Both 60ms HTTP requests run concurrently, so wall-clock stays well below 2x sequential (120ms).
-    expect(elapsedMs).toBeLessThan(httpLatencyMs * 1.8);
+    // Concurrency is asserted via maxInFlight above; keep only a generous wall-clock
+    // upper bound so timer jitter under parallel test runs cannot cause flakes.
+    expect(elapsedMs).toBeLessThan(MAX_ELAPSED_MS);
     logSpy.mockRestore();
   });
 
-  it("retries stale builds without spawning git fetch and finishes faster than sequential", async () => {
+  it("retries stale builds without spawning git fetch and fetches each attempt concurrently", async () => {
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
     const httpLatencyMs = 40;
     let attempt = 0;
     let gitFetchCalls = 0;
+    let inFlight = 0;
+    let maxInFlight = 0;
 
     const fetchText = vi.fn(async (url: string) => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
       await new Promise((resolve) => setTimeout(resolve, httpLatencyMs));
+      inFlight--;
       if (url.endsWith("/version.json")) {
         attempt++;
         const currentBuildId = attempt < 2 ? OLDER_SHA : NEWER_SHA;
@@ -383,9 +396,11 @@ describe("verifyLiveTarget", () => {
 
     expect(result.errors).toEqual([]);
     expect(result.attempts).toBe(2);
+    expect(maxInFlight).toBe(2);
     expect(gitFetchCalls).toBe(0);
-    // 2 attempts x 40ms concurrent (~80ms), well below 2 attempts x (40+40)ms sequential (160ms).
-    expect(elapsedMs).toBeLessThan(httpLatencyMs * 3.2);
+    // Concurrency is asserted via maxInFlight above; keep only a generous wall-clock
+    // upper bound so timer jitter under parallel test runs cannot cause flakes.
+    expect(elapsedMs).toBeLessThan(MAX_ELAPSED_MS);
     logSpy.mockRestore();
   });
 
@@ -456,5 +471,192 @@ describe("verifyLiveTarget", () => {
     expect(result.errors).toEqual([]);
     expect(runGit).not.toHaveBeenCalled();
     logSpy.mockRestore();
+  });
+
+  it("retries HTTP 200 stale HTML when buildIdCoversExpectedSha returns null and passes once updated", async () => {
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    let htmlCalls = 0;
+
+    const fetchText = vi.fn(async (url: string) => {
+      if (url.endsWith("/version.json")) {
+        // Non-SHA buildId forces buildIdCoversExpectedSha to return null.
+        return { status: 200, text: JSON.stringify({ buildId: "1712345678901" }) };
+      }
+      htmlCalls++;
+      if (htmlCalls < 3) {
+        return {
+          status: 200,
+          text: "<title>v1.2.209 테섭 · 멮패치핵심</title><h1>이전 버전 제목</h1>",
+        };
+      }
+      return { status: 200, text: PASSING.patchPageHtml };
+    });
+    const runGit = vi.fn<GitCommandRunner>();
+
+    const result = await verifyLiveTarget({
+      baseUrl: "https://example.test",
+      expectedSha: SHA,
+      target: TARGET,
+      maxAttempts: 4,
+      retryDelayMs: 0,
+      fetchText,
+      runGit,
+      sleep: async () => {},
+    });
+
+    expect(result.errors).toEqual([]);
+    expect(result.attempts).toBe(3);
+    expect(runGit).not.toHaveBeenCalled();
+    logSpy.mockRestore();
+  });
+
+  it("fails immediately on attempt 1 when covers is true and HTTP 200 serves broken HTML", async () => {
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const fetchText = vi.fn(async (url: string) => {
+      if (url.endsWith("/version.json")) {
+        return { status: 200, text: JSON.stringify({ buildId: SHA }) };
+      }
+      return {
+        status: 200,
+        text: "<title>v1.2.209 테섭 · 멮패치핵심</title><h1>깨진 제목</h1>",
+      };
+    });
+    const runGit = vi.fn<GitCommandRunner>();
+    const sleep = vi.fn(async () => {});
+
+    const result = await verifyLiveTarget({
+      baseUrl: "https://example.test",
+      expectedSha: SHA,
+      target: TARGET,
+      maxAttempts: 13,
+      retryDelayMs: 15_000,
+      fetchText,
+      runGit,
+      sleep,
+    });
+
+    expect(result.attempts).toBe(1);
+    expect(result.errors).toHaveLength(1);
+    expect(sleep).not.toHaveBeenCalled();
+    logSpy.mockRestore();
+  });
+
+  it("passes a simulated superseded deploy updating after 65s in extended-wait mode, fails under default 30s, and fails cleanly if it never lands", async () => {
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    const runScenario = async (
+      maxAttempts: number,
+      deployLandsAtMs: number | null,
+    ) => {
+      let elapsedMs = 0;
+      const fetchText = vi.fn(async (url: string) => {
+        const landed = deployLandsAtMs !== null && elapsedMs >= deployLandsAtMs;
+        if (url.endsWith("/version.json")) {
+          return {
+            status: 200,
+            text: JSON.stringify({ buildId: landed ? NEWER_SHA : OLDER_SHA }),
+          };
+        }
+        return landed
+          ? { status: 200, text: PASSING.patchPageHtml }
+          : { status: 404, text: "<title>404</title>" };
+      });
+      const runGit = vi.fn<GitCommandRunner>(async (args) => {
+        if (args[4] === OLDER_SHA) {
+          throw gitExitError(1);
+        }
+        return { stdout: "", stderr: "" };
+      });
+      const sleep = vi.fn(async (ms: number) => {
+        elapsedMs += ms;
+      });
+
+      const result = await verifyLiveTarget({
+        baseUrl: "https://example.test",
+        expectedSha: SHA,
+        target: TARGET,
+        maxAttempts,
+        retryDelayMs: 15_000,
+        fetchText,
+        runGit,
+        sleep,
+      });
+      return { result, elapsedMs };
+    };
+
+    // Default 30s window (3 attempts x 15s) fails when superseding deploy finishes at 65s.
+    const defaultRun = await runScenario(DEFAULT_MAX_ATTEMPTS, 65_000);
+    expect(defaultRun.result.attempts).toBe(3);
+    expect(defaultRun.result.errors.length).toBeGreaterThan(0);
+    expect(defaultRun.elapsedMs).toBe(30_000);
+
+    // Extended 180s window (13 attempts x 15s) waits through 65s and passes on attempt 6 (t=75s).
+    const extendedRun = await runScenario(13, 65_000);
+    expect(extendedRun.result.errors).toEqual([]);
+    expect(extendedRun.result.attempts).toBe(6);
+    expect(extendedRun.elapsedMs).toBe(75_000);
+
+    // If the superseding deploy never lands, extended mode exhausts all 13 attempts (180s) and fails cleanly.
+    const neverLandsRun = await runScenario(13, null);
+    expect(neverLandsRun.result.attempts).toBe(13);
+    expect(neverLandsRun.result.errors.length).toBeGreaterThan(0);
+    expect(neverLandsRun.elapsedMs).toBe(180_000);
+
+    logSpy.mockRestore();
+  });
+});
+
+describe("parseVerifyArgs", () => {
+  it("uses short default retry budget when flags are omitted", () => {
+    const args = parseVerifyArgs(["--sha", SHA, "--server", "live"]);
+
+    expect(args.maxAttempts).toBe(DEFAULT_MAX_ATTEMPTS);
+    expect(args.intervalSeconds).toBe(DEFAULT_INTERVAL_SECONDS);
+    expect((args.maxAttempts - 1) * args.intervalSeconds).toBe(30);
+  });
+
+  it("parses custom --max-attempts and --interval-seconds for extended wait mode", () => {
+    const args = parseVerifyArgs([
+      "--sha",
+      SHA,
+      "--server",
+      "test",
+      "--patch-id",
+      "",
+      "--max-attempts",
+      "13",
+      "--interval-seconds",
+      "15",
+    ]);
+
+    expect(args.expectedSha).toBe(SHA);
+    expect(args.server).toBe("test");
+    expect(args.patchId).toBeUndefined();
+    expect(args.maxAttempts).toBe(13);
+    expect(args.intervalSeconds).toBe(15);
+    expect((args.maxAttempts - 1) * args.intervalSeconds).toBe(180);
+  });
+
+  it.each([
+    ["--max-attempts", "0"],
+    ["--max-attempts", "-1"],
+    ["--max-attempts", "1.5"],
+    ["--max-attempts", "abc"],
+    ["--max-attempts"],
+    ["--max-attempts", "--server", "live"],
+  ])("rejects invalid --max-attempts args (%s %s)", (...argv) => {
+    expect(() => parseVerifyArgs(argv)).toThrow("--max-attempts");
+  });
+
+  it.each([
+    ["--interval-seconds", "0"],
+    ["--interval-seconds", "-5"],
+    ["--interval-seconds", "NaN"],
+    ["--interval-seconds", "Infinity"],
+    ["--interval-seconds", "abc"],
+    ["--interval-seconds"],
+    ["--interval-seconds", "--server", "live"],
+  ])("rejects invalid --interval-seconds args (%s %s)", (...argv) => {
+    expect(() => parseVerifyArgs(argv)).toThrow("--interval-seconds");
   });
 });

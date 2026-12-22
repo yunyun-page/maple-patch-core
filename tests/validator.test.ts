@@ -267,7 +267,7 @@ describe("validateAndNormalizePatch", () => {
     expect(first.baseScore).toBe(72);
     expect(first.categories).toEqual(["cash", "bm", "cosmetic"]);
     expect(first.subtitle).toBeUndefined();
-    expect(first.persona_impacts[0].group).toBe("all");
+    expect(first.persona_impacts[0].group).toBe("cosmetic");
     expect(first.persona_impacts[0].job).toBeUndefined();
 
     const second = patch.items[1];
@@ -542,5 +542,261 @@ describe("validateAndNormalizePatch", () => {
       impact: "buff",
       reason: "리마스터 상향",
     });
+  });
+
+  it("ignores Object.prototype keys in category, changeType, and diff_from_prev alias lookups", () => {
+    const { patch } = validateAndNormalizePatch({
+      ...basePatch,
+      diff_from_prev: [
+        {
+          categories: ["toString", "constructor"],
+          summary: "수정 공지 테스트",
+          detail: "상세 내역",
+          severity: "minor" as const,
+          changeType: "valueOf",
+        },
+      ],
+      items: [
+        {
+          id: "proto-key-item",
+          baseScore: 50,
+          categories: ["constructor"] as unknown as readonly ["archive"],
+          title: "프로토타입 키 방어 테스트",
+          summary: "alias 조회가 Object.prototype을 타지 않아야 합니다.",
+          details: [],
+          persona_impacts: [],
+          warnings: [],
+          changeType: "toString" as unknown as "modified",
+          diff_from_prev: null,
+        },
+      ],
+    });
+
+    expect(patch.items[0].categories).toEqual(["archive"]);
+    expect(patch.items[0].changeType).toBeUndefined();
+    expect(patch.diff_from_prev[0].categories).toEqual([
+      "toString",
+      "constructor",
+    ]);
+    expect(typeof patch.diff_from_prev[0].categories[0]).toBe("string");
+    expect(["added", "modified"]).toContain(patch.diff_from_prev[0].changeType);
+  });
+
+  it("does not replace persona_impacts.impact with Object.prototype methods when given prototype keys", () => {
+    let caught: unknown;
+    try {
+      validateAndNormalizePatch({
+        ...basePatch,
+        items: [
+          {
+            id: "proto-impact-item",
+            baseScore: 50,
+            categories: ["archive"] as const,
+            title: "영향도 프로토타입 키 테스트",
+            summary: "valueOf가 함수로 치환되지 않아야 합니다.",
+            details: [],
+            persona_impacts: [
+              {
+                group: "all" as const,
+                impact: "valueOf" as unknown as "neutral",
+                reason: "프로토타입 키 테스트",
+              },
+            ],
+            warnings: [],
+            diff_from_prev: null,
+          },
+        ],
+      });
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(Error);
+    expect(String(caught)).not.toContain("received function");
+  });
+});
+
+
+describe("persona group aliases and cosmetic sync", () => {
+  it("maps Korean and variant persona group aliases to canonical PersonaGroup values", () => {
+    const { patch, notes } = validateAndNormalizePatch({
+      ...basePatch,
+      items: [
+        {
+          id: "persona-aliases",
+          baseScore: 70,
+          categories: ["qol"] as const,
+          title: "페르소나 별칭 정규화 테스트",
+          summary: "한글 및 영문 변형 페르소나 그룹을 정규화합니다.",
+          details: [],
+          persona_impacts: [
+            { group: "코디", impact: "buff", reason: "코디 유저 혜택" },
+            { group: "고스펙", impact: "buff", reason: "엔드스펙 혜택" },
+            { group: "저스펙", impact: "buff", reason: "메린이 지원" },
+            { group: "중간스펙", impact: "buff", reason: "중스펙 지원" },
+            { group: "단일월드", impact: "buff", reason: "단일월드 개선" },
+            { group: "멀티월드", impact: "nerf", reason: "보돌 수익 감소" },
+            { group: "직업", job: "비숍", impact: "mixed", reason: "직업별 조정" },
+            { group: "High-Spec", impact: "buff", reason: "영문 변형 테스트" },
+          ],
+          warnings: [],
+          diff_from_prev: null,
+        },
+      ],
+    });
+
+    const impacts = patch.items[0].persona_impacts;
+    expect(impacts.map((pi) => pi.group)).toEqual([
+      "cosmetic",
+      "high_spec",
+      "low_spec",
+      "mid_spec",
+      "single_world",
+      "multi_world_boss",
+      "job_specific",
+      "high_spec",
+    ]);
+    expect(impacts[6].job).toBe("비숍");
+    expect(
+      notes.some(
+        (n) => n.includes("[페르소나 그룹 별칭 정규화]") && n.includes("코디"),
+      ),
+    ).toBe(true);
+  });
+
+  it("emits a validation note when an unrecognized persona group falls back to all", () => {
+    const { patch, notes } = validateAndNormalizePatch({
+      ...basePatch,
+      items: [
+        {
+          id: "persona-unknown-group",
+          baseScore: 60,
+          categories: ["qol"] as const,
+          title: "알 수 없는 페르소나 그룹 폴백 테스트",
+          summary: "미등록 그룹은 all로 폴백하고 검증 노트를 남깁니다.",
+          details: [],
+          persona_impacts: [
+            {
+              group: "guild_master",
+              job: "삭제되어야 함",
+              impact: "neutral",
+              reason: "미등록 그룹 테스트",
+            },
+          ],
+          warnings: [],
+          diff_from_prev: null,
+        },
+      ],
+    });
+
+    const impacts = patch.items[0].persona_impacts;
+    expect(impacts).toEqual([
+      {
+        group: "all",
+        impact: "neutral",
+        reason: "미등록 그룹 테스트",
+      },
+    ]);
+    expect("job" in impacts[0]).toBe(false);
+    expect(
+      notes.some(
+        (n) =>
+          n.includes("[페르소나 그룹 폴백]") &&
+          n.includes("persona-unknown-group") &&
+          n.includes("guild_master"),
+      ),
+    ).toBe(true);
+  });
+
+  it("synchronizes cosmetic persona impact for cosmetic category or cosmetic_meta and drops redundant all-only entry", () => {
+    const { patch, notes } = validateAndNormalizePatch({
+      ...basePatch,
+      items: [
+        {
+          id: "cosmetic-all-only",
+          baseScore: 55,
+          categories: ["event_routine", "cosmetic"] as const,
+          title: "코디 이벤트 (all 단독 오분류)",
+          summary: "치장 보상 이벤트",
+          details: [],
+          persona_impacts: [
+            {
+              group: "all" as const,
+              impact: "buff" as const,
+              reason: "한정 코디 세트 획득 가능",
+            },
+          ],
+          warnings: [],
+          diff_from_prev: null,
+        },
+        {
+          id: "cosmetic-meta-only",
+          baseScore: 52,
+          categories: ["event_routine"] as const,
+          title: "cosmetic_meta만 존재하는 항목",
+          summary: "외형 보상 포함",
+          details: [],
+          persona_impacts: [
+            {
+              group: "single_world" as const,
+              impact: "buff" as const,
+              reason: "챌린저스 전용 보상",
+            },
+          ],
+          warnings: [],
+          cosmetic_meta: {
+            image_urls: [],
+            dyeable: false,
+            tradable: false,
+          },
+          diff_from_prev: null,
+        },
+        {
+          id: "cosmetic-already-tagged",
+          baseScore: 50,
+          categories: ["cosmetic"] as const,
+          title: "이미 cosmetic 페르소나가 있는 항목",
+          summary: "로얄 스타일",
+          details: [],
+          persona_impacts: [
+            {
+              group: "cosmetic" as const,
+              impact: "buff" as const,
+              reason: "신규 로얄 스타일 출시",
+            },
+          ],
+          warnings: [],
+          diff_from_prev: null,
+        },
+      ],
+    });
+
+    const allOnly = patch.items.find((i) => i.id === "cosmetic-all-only")!;
+    expect(allOnly.persona_impacts).toEqual([
+      {
+        group: "cosmetic",
+        impact: "buff",
+        reason: "한정 코디 세트 획득 가능",
+      },
+    ]);
+    expect(
+      notes.some(
+        (n) =>
+          n.includes("[페르소나 동기화]") && n.includes("cosmetic-all-only"),
+      ),
+    ).toBe(true);
+
+    const metaOnly = patch.items.find((i) => i.id === "cosmetic-meta-only")!;
+    expect(metaOnly.categories).toContain("cosmetic");
+    expect(metaOnly.persona_impacts.map((pi) => pi.group)).toEqual([
+      "single_world",
+      "cosmetic",
+    ]);
+
+    const alreadyTagged = patch.items.find(
+      (i) => i.id === "cosmetic-already-tagged",
+    )!;
+    expect(alreadyTagged.persona_impacts).toHaveLength(1);
+    expect(alreadyTagged.persona_impacts[0].group).toBe("cosmetic");
   });
 });

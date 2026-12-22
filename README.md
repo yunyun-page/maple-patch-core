@@ -93,10 +93,12 @@ npm run ingest -- --latest --server live --no-auto-prev
 ## GitHub Actions 자동 배포 및 시크릿 설정
 
 - `main`에 `git push`하면 [.github/workflows/deploy.yml](.github/workflows/deploy.yml)이 `npm audit --audit-level=high` → `npm test` → `npm run check` → `npm run build` → `npx wrangler deploy`를 실행해 `https://maplepatch.yunyun.page`에 자동 배포합니다.
-- 본섭/테섭 수집은 `Sync Live Patch Notes`([.github/workflows/sync-live.yml](.github/workflows/sync-live.yml), `17,47 * * * *`), `Sync Test Patch Notes`([.github/workflows/sync-test.yml](.github/workflows/sync-test.yml), `7,37 * * * *`) 두 워크플로가 정각 혼잡을 피해 실행되며, 공용 로직은 재사용 워크플로([.github/workflows/_sync-patch.yml](.github/workflows/_sync-patch.yml))에 있습니다. 새 패치가 커밋·푸시되면 자동으로 `deploy.yml`까지 이어서 실행됩니다. 두 워크플로는 병렬로 돌되, 인덱스는 패치 파일 스캔으로 재생성하고 푸시는 rebase 재시도로 경합을 해소합니다.
+- 본섭/테섭 수집은 Cloudflare Worker Cron Trigger([wrangler.jsonc](wrangler.jsonc), `17,47 * * * *` / `7,37 * * * *`)가 30분마다 GitHub Actions `workflow_dispatch` API로 `Sync Live Patch Notes`([.github/workflows/sync-live.yml](.github/workflows/sync-live.yml))와 `Sync Test Patch Notes`([.github/workflows/sync-test.yml](.github/workflows/sync-test.yml))를 호출하며, 각 워크플로는 토큰 만료 등 장애 대비 6시간 주기 폴백(`17 */6 * * *`, `37 */6 * * *`)을 유지합니다. 공용 로직은 재사용 워크플로([.github/workflows/_sync-patch.yml](.github/workflows/_sync-patch.yml))에 있습니다. 새 패치가 커밋·푸시되면 자동으로 `deploy.yml`까지 이어서 실행됩니다. 두 워크플로는 병렬로 돌되, 인덱스는 패치 파일 스캔으로 재생성하고 푸시는 rebase 재시도로 경합을 해소합니다.
 - **GitHub 저장소 Secrets 설정**:
   - 배포용: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`
   - 수집/분석용: `GEMINI_API_KEY`, `NEXON_OPEN_API_KEY` *(미등록·실패 시 HTML 크롤링 자동 폴백; `OPENROUTER_API_KEY`는 롤백용으로 보존)*
+- **Cloudflare Worker Secret 설정**:
+  - 스케줄 디스패치용: `GITHUB_DISPATCH_TOKEN` *(Fine-grained PAT 또는 GitHub App 토큰, `yunyun-page/maple-patch-core` 저장소의 `Actions: Read and write` 권한만 부여)*
 - 중복 배포를 방지하려면 Cloudflare 대시보드(`maple-patch-core` → `Settings` → `Builds`)의 기존 Git 연동(Workers Builds)은 연결 해제해 두세요.
 
 ### 배포 검증 및 장애 확인 (런북)

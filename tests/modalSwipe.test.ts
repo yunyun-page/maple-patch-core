@@ -3,10 +3,12 @@ import {
   attachModalDeckSwipe,
   computeDampedDragX,
   evaluateSwipeGesture,
+  isInteractiveSwipeTarget,
   type SwipeCommitAction,
 } from "@/hooks/useModalSwipe";
 import {
   cancelModalScrollUpdate,
+  resolvePostNavFocusTarget,
   scheduleModalScrollUpdate,
 } from "@/components/ModalDialogShell";
 
@@ -467,5 +469,39 @@ describe("ModalDialogShell rAF scroll batching", () => {
     expect(scrollRafRef.current).toBeNull();
     expect(queued.size).toBe(0);
     expect(setProperty).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("isInteractiveSwipeTarget", () => {
+  it("identifies button and form control targets while allowing non-interactive swipe surfaces", () => {
+    const buttonTarget = {
+      closest: (selector: string) =>
+        selector.includes("button") ? ({} as Element) : null,
+    } as unknown as EventTarget;
+    const bodyTarget = {
+      closest: () => null,
+    } as unknown as EventTarget;
+
+    expect(isInteractiveSwipeTarget(buttonTarget)).toBe(true);
+    expect(isInteractiveSwipeTarget(bodyTarget)).toBe(false);
+    expect(isInteractiveSwipeTarget(null)).toBe(false);
+    expect(isInteractiveSwipeTarget({} as EventTarget)).toBe(false);
+  });
+});
+
+describe("resolvePostNavFocusTarget", () => {
+  it("preserves focus on the activated direction when still enabled", () => {
+    expect(resolvePostNavFocusTarget("next", true, true)).toBe("next");
+    expect(resolvePostNavFocusTarget("prev", true, true)).toBe("prev");
+  });
+
+  it("moves focus to the sibling navigation button when hitting a deck boundary", () => {
+    expect(resolvePostNavFocusTarget("prev", false, true)).toBe("next");
+    expect(resolvePostNavFocusTarget("next", true, false)).toBe("prev");
+  });
+
+  it("falls back to close button when neither navigation direction is available", () => {
+    expect(resolvePostNavFocusTarget("prev", false, false)).toBe("close");
+    expect(resolvePostNavFocusTarget("next", false, false)).toBe("close");
   });
 });

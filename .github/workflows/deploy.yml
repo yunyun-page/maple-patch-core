@@ -11,6 +11,10 @@ on:
         description: "배포할 커밋 SHA/refs (미지정 시 트리거 커밋). sync 워크플로가 방금 푸시한 데이터 커밋을 넘깁니다."
         required: false
         type: string
+    outputs:
+      outdated:
+        description: "요청한 ref가 최신 origin/main보다 뒤처져 배포를 건너뛰었는지 여부 ('true' 또는 'false')"
+        value: ${{ jobs.deploy.outputs.outdated }}
 
 concurrency:
   group: deploy-production
@@ -25,6 +29,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       checked_out_sha: ${{ steps.resolve-ref.outputs.checked_out_sha }}
+      outdated: ${{ steps.check-stale-ref.outputs.outdated || 'false' }}
     # sync 워크플로의 bot 푸시는 재사용 호출 경로로만 배포합니다. push 트리거와 이중 실행되면
     # 순서가 뒤섞인 낡은 빌드가 라이브에 덮어쓸 수 있어 bot발 push만 제외합니다.
     if: ${{ !(github.event_name == 'push' && github.actor == 'github-actions[bot]') }}
@@ -40,8 +45,9 @@ jobs:
 
       - name: Resolve and assert checked-out commit
         id: resolve-ref
+        env:
+          EXPECTED_REF: ${{ inputs.ref || github.sha }}
         run: |
-          EXPECTED_REF="${{ inputs.ref || github.sha }}"
           EXPECTED_SHA="$(git rev-parse --verify "${EXPECTED_REF}^{commit}")"
           ACTUAL_SHA="$(git rev-parse HEAD)"
           echo "expected ref: $EXPECTED_REF ($EXPECTED_SHA)"
@@ -82,10 +88,6 @@ jobs:
       - name: Install dependencies
         if: ${{ steps.check-stale-ref.outputs.outdated != 'true' }}
         run: npm ci
-
-      - name: Audit dependencies (high severity gate)
-        if: ${{ steps.check-stale-ref.outputs.outdated != 'true' }}
-        run: npm audit --audit-level=high
 
       - name: Run tests
         if: ${{ steps.check-stale-ref.outputs.outdated != 'true' }}

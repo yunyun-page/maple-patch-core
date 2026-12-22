@@ -181,9 +181,14 @@
       ],
       "persona_impacts": [
         {
-          "group": "all",
+          "group": "single_world",
           "impact": "buff",
-          "reason": "독립된 버프 환경과 전용 상점을 활용해 빠른 유니온 및 부캐릭 육성 가능"
+          "reason": "챌린저스 월드 전용 버프·서플라이·시즌 보스 힐데로 본섭 대비 빠른 성장 및 리프 가능"
+        },
+        {
+          "group": "low_spec",
+          "impact": "buff",
+          "reason": "테라 버닝 3개와 전용 상점·스킬 반지 지원으로 신규·복귀 및 부캐릭 육성 부담 완화"
         }
       ],
       "warnings": [
@@ -211,9 +216,14 @@
       ],
       "persona_impacts": [
         {
-          "group": "all",
+          "group": "high_spec",
           "impact": "buff",
-          "reason": "교환 불가능했던 종결 보조무기 거래가 가능해져 장비 매몰 위험성 대폭 감소"
+          "reason": "최종 강화 아스트라 보조무기·루인 포스실드 가위 5회 거래 및 전승 지원으로 종결 장비 매몰 위험 대폭 감소"
+        },
+        {
+          "group": "mid_spec",
+          "impact": "buff",
+          "reason": "1·2차 강화 아스트라 전승 및 주요 보조·포켓 아이템 가위 거래 허용으로 스펙업·회수 유연성 향상"
         }
       ],
       "warnings": [
@@ -323,9 +333,19 @@
       ],
       "persona_impacts": [
         {
-          "group": "all",
+          "group": "low_spec",
           "impact": "buff",
-          "reason": "사냥 주력기 퍼뎀 대폭 보강으로 고레벨 필드 사냥 원킬 컷 진입 장벽 완화"
+          "reason": "사냥 주력기 일반 몬스터 데미지 대폭 상향으로 필드 사냥 원킬 컷 진입 장벽 완화"
+        },
+        {
+          "group": "mid_spec",
+          "impact": "buff",
+          "reason": "주력 사냥기 원킬 컷 완화 및 무기군 제한 해소·로프 커넥트 반응성 개선으로 사냥 효율 상승"
+        },
+        {
+          "group": "high_spec",
+          "impact": "buff",
+          "reason": "고레벨 필드 사냥 원킬 컷 부담 경감 및 주요 직업군 판정·조작감 정상화"
         }
       ],
       "warnings": [
@@ -673,9 +693,19 @@
       ],
       "persona_impacts": [
         {
-          "group": "all",
+          "group": "low_spec",
           "impact": "buff",
-          "reason": "무과금 유저도 15시간 달성만으로 30일간 자석펫을 체험하고 조각 400개 수급 가능"
+          "reason": "15시간 달성만으로 30일 자석펫(달콤한 정령) 체험 및 상급 EXP 교환권으로 빠른 육성 지원"
+        },
+        {
+          "group": "mid_spec",
+          "impact": "buff",
+          "reason": "누적 60시간 솔 에르다 조각 400개와 주간 PC방 코인 상점 큐브로 6차·장비 성장 가속"
+        },
+        {
+          "group": "high_spec",
+          "impact": "buff",
+          "reason": "주말 90분 추가 조각 및 누적 조각 400개·카르마 화에디 큐브로 고스펙 스펙업 자원 확보"
         }
       ],
       "warnings": [

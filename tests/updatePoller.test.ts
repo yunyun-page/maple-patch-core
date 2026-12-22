@@ -142,4 +142,41 @@ describe("viewStateRestore sessionStorage helpers", () => {
     expect(consumeFeedViewState("1.2.209-test", storage)).toBeNull();
     expect(storage.getItem(VIEW_STATE_STORAGE_KEY)).toBeNull();
   });
+
+  it("round-trips active personaGroup, job, and impact filters", () => {
+    const storage = createMemoryStorage();
+    const t0 = 1_700_000_000_000;
+
+    saveFeedViewState(
+      {
+        patchId: "1.2.421-live",
+        expandedItemId: null,
+        overviewOpen: false,
+        category: "balance",
+        query: "",
+        personaGroup: "job_specific",
+        job: "아델",
+        impact: "nerf",
+        scrollY: 120,
+        detailScrollTop: 0,
+      },
+      storage,
+      t0,
+    );
+
+    const restored = consumeFeedViewState("1.2.421-live", storage, t0 + 1_000);
+    expect(restored).toEqual({
+      patchId: "1.2.421-live",
+      expandedItemId: null,
+      overviewOpen: false,
+      category: "balance",
+      query: "",
+      personaGroup: "job_specific",
+      job: "아델",
+      impact: "nerf",
+      scrollY: 120,
+      detailScrollTop: 0,
+      savedAt: t0,
+    });
+  });
 });

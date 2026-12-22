@@ -8,6 +8,9 @@ export interface SavedFeedViewState {
   overviewOpen: boolean;
   category: string;
   query: string;
+  personaGroup?: string | null;
+  job?: string | null;
+  impact?: string | null;
   scrollY: number;
   detailScrollTop: number;
   savedAt: number;
@@ -65,7 +68,7 @@ export function consumeFeedViewState(
     const age = now - parsed.savedAt;
     if (age < 0 || age > VIEW_STATE_TTL_MS) return null;
 
-    return {
+    const restored: SavedFeedViewState = {
       patchId: parsed.patchId,
       expandedItemId:
         typeof parsed.expandedItemId === "string" && parsed.expandedItemId.length > 0
@@ -86,6 +89,26 @@ export function consumeFeedViewState(
           : 0,
       savedAt: parsed.savedAt,
     };
+
+    if (typeof parsed.personaGroup === "string" && parsed.personaGroup.length > 0) {
+      restored.personaGroup = parsed.personaGroup;
+    } else if (parsed.personaGroup === null) {
+      restored.personaGroup = null;
+    }
+
+    if (typeof parsed.job === "string" && parsed.job.length > 0) {
+      restored.job = parsed.job;
+    } else if (parsed.job === null) {
+      restored.job = null;
+    }
+
+    if (typeof parsed.impact === "string" && parsed.impact.length > 0) {
+      restored.impact = parsed.impact;
+    } else if (parsed.impact === null) {
+      restored.impact = null;
+    }
+
+    return restored;
   } catch {
     return null;
   }

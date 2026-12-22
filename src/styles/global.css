@@ -26,6 +26,7 @@
   --text-muted: #6E564E;
   --border-subtle: #D7C3AE;
   --border-strong: #856A64;
+  --border-control: #856A64;
   --chip-border: #D7C3AE;
   --ink-primary: var(--text-primary);
   --ink-secondary: var(--text-secondary);
@@ -99,6 +100,7 @@
   --text-muted: #9C968F;
   --border-subtle: rgba(255, 255, 255, 0.11);
   --border-strong: rgba(255, 255, 255, 0.26);
+  --border-control: #76726D;
   --chip-border: rgba(255, 255, 255, 0.14);
   --ink-primary: var(--text-primary);
   --ink-secondary: var(--text-secondary);
@@ -181,6 +183,12 @@
 }
 .ui-divider {
   border-color: var(--line-inner);
+}
+
+@layer components {
+  .ui-control-frame {
+    border: 1px solid var(--border-control);
+  }
 }
 
 /* Subtle Halftone Sun editorial dot textures (decorative only, never behind dense body text) */
@@ -348,6 +356,17 @@
   color: var(--accent);
 }
 
+.obs-trigger-count {
+  color: var(--ink-muted);
+  transition: color 0.18s;
+}
+
+.obs-trigger-btn:focus-visible .obs-trigger-count,
+.obs-trigger-btn[aria-expanded="true"] .obs-trigger-count,
+.obs-trigger-btn[data-active="true"] .obs-trigger-count {
+  color: var(--ink-secondary);
+}
+
 .obs-trigger-indicator {
   opacity: 0;
   background: linear-gradient(90deg, var(--accent-vivid), var(--accent));
@@ -377,6 +396,10 @@
 
   .obs-trigger-btn[data-active="true"]:hover {
     color: var(--accent);
+  }
+
+  .obs-trigger-btn:hover .obs-trigger-count {
+    color: var(--ink-secondary);
   }
 
   .obs-trigger-btn:hover .obs-trigger-indicator {
@@ -557,6 +580,7 @@
 
   .axios-article:hover {
     border-color: var(--accent-vivid);
+    box-shadow: 0 0 0 1px var(--accent-vivid), 0 8px 24px -10px var(--accent-glow);
   }
 }
 
@@ -574,24 +598,117 @@
   box-shadow: 0 0 0 1px var(--accent-vivid), 0 8px 24px -10px var(--accent-glow);
 }
 
-/* Stretched full-card button overlay for PatchOverviewCard: keeps the <a>
-   inside the card independent instead of nesting interactive controls. */
-.overview-card-open {
+/* Story grid card classes (shared across 25-50+ SSR cards to keep uncached HTML lean) */
+.story-card {
+  @apply relative flex flex-col justify-between min-h-[320px] h-full rounded-2xl p-5 sm:p-6 cursor-pointer text-left;
+}
+.story-head {
+  @apply pb-3 border-b flex shrink-0 items-center justify-between gap-2;
+  border-color: var(--line-inner);
+}
+.story-tags {
+  @apply flex min-w-0 flex-wrap items-center gap-1.5;
+}
+.story-cat {
+  @apply inline-flex items-center px-2.5 py-0.5 rounded-md bg-[var(--pill-bg)] text-xs font-bold tracking-[-0.01em] text-[var(--pill-ink)];
+}
+.story-rev {
+  @apply text-xs font-bold tabular-nums;
+}
+.story-more {
+  @apply inline-flex shrink-0 items-center gap-0.5 text-xs font-semibold transition-colors;
+  color: var(--ink-muted);
+}
+.group:hover .story-more {
+  color: var(--accent);
+}
+.story-body {
+  @apply flex flex-1 flex-col min-h-0;
+}
+.story-lead {
+  @apply pt-3.5 pb-3 space-y-1.5;
+}
+.story-title {
+  @apply line-clamp-2 text-[1.125rem] sm:text-[1.1875rem] font-bold leading-[1.38] tracking-[-0.02em] transition-colors;
+  color: var(--ink-primary);
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  text-wrap: balance;
+}
+.group:hover .story-title {
+  color: var(--accent);
+}
+.story-summary {
+  @apply line-clamp-2 text-[0.9375rem] leading-[1.6];
+  color: var(--ink-secondary);
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
+}
+.story-bullets {
+  @apply border-t py-3 space-y-2 text-[0.875rem] leading-[1.58];
+  border-color: var(--line-inner);
+  color: var(--ink-secondary);
+}
+.story-bullet {
+  @apply flex items-start gap-2;
+}
+.story-dot {
+  @apply mt-[0.58em] h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent-vivid)];
+}
+.story-bullet-text {
+  @apply min-w-0 line-clamp-2;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
+}
+.story-meta {
+  @apply mt-auto shrink-0 border-t pt-3 space-y-2 text-[0.8125rem] leading-[1.5];
+  border-color: var(--line-inner);
+}
+.story-meta-row {
+  @apply flex flex-wrap items-center gap-1.5;
+}
+.story-badge-num {
+  @apply inline-flex items-center px-2 py-0.5 rounded-md border border-[var(--badge-highlight-border)] bg-[var(--badge-highlight-bg)] text-xs font-bold tabular-nums text-[var(--badge-highlight-ink)];
+}
+.story-badge-tag {
+  @apply inline-flex items-center px-2 py-0.5 rounded-md border border-[var(--chip-border)] bg-[var(--bg-canvas)] text-xs font-medium;
+  color: var(--ink-secondary);
+}
+.story-badge-bm {
+  @apply inline-flex items-center px-2 py-0.5 rounded-md border border-[var(--chip-border)] bg-[var(--bg-canvas)] text-xs tabular-nums;
+  color: var(--ink-secondary);
+}
+.story-badge-sub {
+  @apply inline-flex items-center px-2 py-0.5 rounded-md border border-[var(--chip-border)] bg-[var(--bg-canvas)] text-xs min-w-0 max-w-full font-medium;
+  color: var(--ink-secondary);
+}
+.story-badge-persona {
+  @apply inline-flex items-center px-2 py-0.5 rounded-md bg-[var(--pill-bg)] text-xs min-w-[3.25rem] max-w-full font-bold;
+}
+.story-warn {
+  @apply flex items-start gap-1.5 rounded-md bg-[var(--bg-inset-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--tone-warning)];
+}
+
+/* Stretched full-card button overlay for semantic <article> cards:
+   keeps nested interactive controls independent instead of nesting roles. */
+.card-open-trigger {
   cursor: pointer;
 }
 
-.overview-card-open::after {
+.card-open-trigger::after {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: 1rem;
 }
 
-.overview-card-open:focus-visible {
+.card-open-trigger:focus-visible {
   outline: none;
 }
 
-.overview-card-open:focus-visible::after {
+.card-open-trigger:focus-visible::after {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -842,6 +959,14 @@ body::-webkit-scrollbar,
   border-bottom: 1px solid var(--line);
   background: var(--rail-active-bg);
   transition: background-color 0.14s ease;
+}
+
+#detail-rail-list {
+  scroll-padding-top: var(--rail-sticky-offset, 0px);
+}
+
+#detail-rail-list:has(.rail-card-active) {
+  scroll-padding-top: var(--rail-sticky-offset, 72px);
 }
 
 #detail-rail-list .rail-card-active {

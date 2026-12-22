@@ -2,8 +2,9 @@ name: Sync Live Patch Notes
 
 on:
   schedule:
-    # GitHub Actions 정각(0분) 혼잡으로 인한 스케줄 누락을 피하기 위해 비정각 분(매시 17·47분)에 실행합니다.
-    - cron: "17,47 * * * *"
+    # 30분 주기 기본 스케줄은 Cloudflare Worker Cron Trigger(wrangler.jsonc)가 workflow_dispatch로 호출합니다.
+    # 토큰 만료 등 장애 시 복구용으로 비정각 6시간 주기 폴백만 유지합니다.
+    - cron: "17 */6 * * *"
   workflow_dispatch:
     inputs:
       url:

@@ -2,14 +2,15 @@ import { expandSearchSynonyms, normalizeSearchText } from "./search";
 import { hasActiveProfile, type PlayerProfile } from "../lib/playerProfile";
 import type { PatchItem, PersonaGroup, PersonaImpact } from "../lib/schema";
 
-const JOB_MATCH_BOOST = 34;
+const JOB_MATCH_BOOST = 52;
 const JOB_WITH_GROUP_BONUS = 4;
-const GROUP_MATCH_BOOST = 26;
-const EXTRA_GROUP_MATCH_BOOST = 4;
+const GROUP_MATCH_BOOST = 45;
+const EXTRA_GROUP_MATCH_BOOST = 3;
 const MAX_EXTRA_GROUP_MATCHES = 2;
-const MAX_GROUP_BOOST = 34;
-const MAX_JOB_BOOST = 40;
+const MAX_GROUP_BOOST = 52;
+const MAX_JOB_BOOST = 58;
 const UNIVERSAL_CRITICAL_MIN_BASE_SCORE = 85;
+const UNIVERSAL_CRITICAL_BOOST = 8;
 
 function impactSeverityBonus(impact: PersonaImpact["impact"]): number {
   if (impact === "nerf") return 4;
@@ -84,8 +85,21 @@ function getProfileGroups(profile: PlayerProfile): Set<PersonaGroup> {
   return groups;
 }
 
-export interface PrioritizedPersonaImpact {
-  impact: PersonaImpact;
+export interface PersonaImpactLike {
+  group: PersonaGroup;
+  job?: string;
+  impact: PersonaImpact["impact"];
+}
+
+export interface RankablePatchItem {
+  baseScore: number;
+  persona_impacts?: readonly PersonaImpactLike[];
+}
+
+export interface PrioritizedPersonaImpact<
+  T extends PersonaImpactLike = PersonaImpact,
+> {
+  impact: T;
   matched: boolean;
   matchKind: "job" | "group" | null;
 }
@@ -95,10 +109,12 @@ export interface PrioritizedPersonaImpact {
  * appear first (job_specific matches first, then matching groups), preserving
  * original relative order within each priority tier.
  */
-export function orderPersonaImpactsForProfile(
-  impacts: readonly PersonaImpact[],
+export function orderPersonaImpactsForProfile<
+  T extends PersonaImpactLike = PersonaImpact,
+>(
+  impacts: readonly T[],
   profile?: PlayerProfile | null,
-): PrioritizedPersonaImpact[] {
+): PrioritizedPersonaImpact<T>[] {
   if (!profile || !hasActiveProfile(profile)) {
     return impacts.map((impact) => ({
       impact,
@@ -155,7 +171,7 @@ export function orderPersonaImpactsForProfile(
  * bounded additive persona_impacts boosts for the active player profile.
  */
 export function computeItemRankingScore(
-  item: PatchItem,
+  item: RankablePatchItem,
   profile?: PlayerProfile | null,
 ): number {
   if (!profile || !hasActiveProfile(profile)) {
@@ -167,10 +183,11 @@ export function computeItemRankingScore(
 
   const matchedGroups = new Set<PersonaGroup>();
   let jobMatched = false;
+  let hasUniversalCritical = false;
   let maxMatchedSeverity = 0;
   let maxAllCriticalSeverity = 0;
 
-  for (const pi of item.persona_impacts) {
+  for (const pi of item.persona_impacts ?? []) {
     const severity = impactSeverityBonus(pi.impact);
     if (
       pi.group === "job_specific" &&
@@ -186,6 +203,7 @@ export function computeItemRankingScore(
       pi.group === "all" &&
       item.baseScore >= UNIVERSAL_CRITICAL_MIN_BASE_SCORE
     ) {
+      hasUniversalCritical = true;
       if (severity > maxAllCriticalSeverity) maxAllCriticalSeverity = severity;
     }
   }
@@ -207,8 +225,8 @@ export function computeItemRankingScore(
       extraGroups * EXTRA_GROUP_MATCH_BOOST +
       maxMatchedSeverity;
     boost = Math.min(boost, MAX_GROUP_BOOST);
-  } else {
-    boost = maxAllCriticalSeverity;
+  } else if (hasUniversalCritical) {
+    boost = UNIVERSAL_CRITICAL_BOOST + maxAllCriticalSeverity;
   }
 
   return item.baseScore + boost;
@@ -219,10 +237,10 @@ export function computeItemRankingScore(
  * 프로필이 비어 있으면 순수 baseScore 내림차순을 유지하며, 동률이면 baseScore 내림차순과
  * 원래 입력 순서를 보존하고 입력 배열을 변조하지 않습니다.
  */
-export function rankPatchItems(
-  items: readonly PatchItem[],
+export function rankPatchItems<T extends RankablePatchItem = PatchItem>(
+  items: readonly T[],
   profile?: PlayerProfile | null,
-): PatchItem[] {
+): T[] {
   const useProfile = Boolean(profile && hasActiveProfile(profile));
   return items
     .map((item, idx) => ({

@@ -7,6 +7,9 @@
   "observability": {
     "enabled": true
   },
+  "triggers": {
+    "crons": ["17,47 * * * *", "7,37 * * * *"]
+  },
   "routes": [
     {
       "pattern": "maplepatch.yunyun.page",
