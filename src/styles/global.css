@@ -867,6 +867,14 @@ body::-webkit-scrollbar,
   transition: background-color 0.14s ease;
 }
 
+#detail-rail-list {
+  scroll-padding-top: var(--rail-sticky-offset, 0px);
+}
+
+#detail-rail-list:has(.rail-card-active) {
+  scroll-padding-top: var(--rail-sticky-offset, 72px);
+}
+
 #detail-rail-list .rail-card-active {
   position: sticky;
   top: 0;
