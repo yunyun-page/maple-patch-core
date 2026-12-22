@@ -1,10 +1,14 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
-import { GameMaintenanceError } from "@/pipeline/fetcher";
+import { describe, expect, it, vi } from "vitest";
 import type { PatchIndexEntry } from "@/lib/schema";
 import {
+  GameMaintenanceError,
+  fetchLivePatchNoticeWithFallback,
+} from "@/pipeline/fetcher";
+import {
+  acquireNoticeForIngest,
   assertNoItemCountRegression,
   evaluateCloudflareBlockFailure,
   evaluateCloudflareRecovery,
@@ -336,6 +340,340 @@ describe("ingest CLI argument validation", () => {
       nowIso: t6h,
     });
     expect(recovered).toEqual({ nextState: { count: 0, lastAt: t6h }, dirty: true });
+  });
+});
+
+describe("acquireNoticeForIngest two-stage live pause gate", () => {
+  const activeTestWeekIndex = [
+    {
+      id: "1.2.210-test",
+      version: "1.2.210",
+      server: "test",
+      title: "클라이언트 1.2.210 테스트월드 릴리즈",
+      publishedAt: "2026-12-24",
+      updatedAt: "2026-12-24",
+      periodEnd: "2026-12-30",
+      totalItems: 20,
+    },
+    {
+      id: "1.2.422-live",
+      version: "1.2.422",
+      server: "live",
+      title: "클라이언트 1.2.422 업데이트 안내",
+      publishedAt: "2026-12-17",
+      updatedAt: "2026-12-17",
+      totalItems: 30,
+    },
+  ];
+
+  const splitLiveNotices = [
+    {
+      title: "클라이언트 1.2.422 업데이트 안내 (이벤트)",
+      url: "https://maplestory.nexon.com/news/update/819",
+      notice_id: 819,
+      date: "2026-12-17T10:00+09:00",
+    },
+    {
+      title: "클라이언트 1.2.422 업데이트 안내 (컨텐츠, 개선사항 및 오류 수정)",
+      url: "https://maplestory.nexon.com/news/update/818",
+      notice_id: 818,
+      date: "2026-12-17T09:50+09:00",
+    },
+    {
+      title: "클라이언트 1.2.422 업데이트 안내 (메카닉 리마스터)",
+      url: "https://maplestory.nexon.com/news/update/817",
+      notice_id: 817,
+      date: "2026-12-17T09:40+09:00",
+    },
+  ];
+
+  async function withTempDirs(
+    fn: (dirs: { rawDir: string; patchesDir: string }) => Promise<void>,
+  ) {
+    const base = await mkdtemp(path.join(os.tmpdir(), "maple-ingest-test-"));
+    const rawDir = path.join(base, "raw");
+    const patchesDir = path.join(base, "patches");
+    await import("node:fs/promises").then(async ({ mkdir }) => {
+      await mkdir(rawDir, { recursive: true });
+      await mkdir(patchesDir, { recursive: true });
+    });
+    try {
+      await fn({ rawDir, patchesDir });
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  }
+
+  it("drops detail requests from 3 to 0 for a 3-notice split live patch during an active testworld week", async () => {
+    await withTempDirs(async ({ rawDir, patchesDir }) => {
+      await writeFile(
+        path.join(patchesDir, "index.json"),
+        JSON.stringify(activeTestWeekIndex),
+        "utf-8",
+      );
+
+      let pausedListCalls = 0;
+      let pausedDetailCalls = 0;
+      const pausedFetch = vi.fn<typeof fetch>(async (input) => {
+        const url = String(input);
+        if (url.endsWith("/notice-update")) {
+          pausedListCalls++;
+          return new Response(
+            JSON.stringify({ update_notice: splitLiveNotices }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.includes("/notice-update/detail")) {
+          pausedDetailCalls++;
+          throw new Error(`Regression: detail fetch ran while paused (${url})`);
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      });
+
+      const pausedResult = await acquireNoticeForIngest({
+        args: parseArgs(["--server", "live", "--latest"]),
+        rawDir,
+        patchesDir,
+        apiKey: "valid_key",
+        fetchImpl: pausedFetch,
+        todayIso: "2026-12-26",
+      });
+
+      expect(pausedResult.paused).toBe(true);
+      if (pausedResult.paused) {
+        expect(pausedResult.patchId).toBe("1.2.422-live");
+        expect(pausedResult.publishedAt).toBe("2026-12-17");
+        expect(pausedResult.activeTestPatch?.id).toBe("1.2.210-test");
+      }
+      expect(pausedListCalls).toBe(1);
+      expect(pausedDetailCalls).toBe(0);
+
+      // Compare with forced (unpaused) run on the same 3-notice split patch: 1 list + 3 details
+      let forcedListCalls = 0;
+      let forcedDetailCalls = 0;
+      const forcedFetch = vi.fn<typeof fetch>(async (input) => {
+        const url = String(input);
+        if (url.endsWith("/notice-update")) {
+          forcedListCalls++;
+          return new Response(
+            JSON.stringify({ update_notice: splitLiveNotices }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        forcedDetailCalls++;
+        const id = Number(new URL(url).searchParams.get("notice_id"));
+        const item = splitLiveNotices.find((n) => n.notice_id === id)!;
+        return new Response(
+          JSON.stringify({
+            title: item.title,
+            url: item.url,
+            contents: `<div class="se-contents"><p>본문 ${id}</p></div>`,
+            date: item.date,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      });
+
+      const forcedResult = await acquireNoticeForIngest({
+        args: parseArgs(["--server", "live", "--latest", "--force"]),
+        rawDir,
+        patchesDir,
+        apiKey: "valid_key",
+        fetchImpl: forcedFetch,
+        todayIso: "2026-12-26",
+      });
+
+      expect(forcedResult.paused).toBe(false);
+      expect(forcedListCalls).toBe(1);
+      expect(forcedDetailCalls).toBe(3);
+    });
+  });
+
+  it("pauses with 0 detail requests during API-to-crawl fallback when local meta provides publishedAt", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await withTempDirs(async ({ rawDir, patchesDir }) => {
+        await writeFile(
+          path.join(patchesDir, "index.json"),
+          JSON.stringify(activeTestWeekIndex),
+          "utf-8",
+        );
+        await writeFile(
+          path.join(rawDir, "1.2.422-live.meta.json"),
+          JSON.stringify({ patchId: "1.2.422-live", publishedAt: "2026-12-17" }),
+          "utf-8",
+        );
+
+        const listHtml = `
+          <ul>
+            <li><a href="/news/update/819">클라이언트 1.2.422 업데이트 안내 (이벤트)</a></li>
+            <li><a href="/news/update/818">클라이언트 1.2.422 업데이트 안내 (컨텐츠)</a></li>
+            <li><a href="/news/update/817">클라이언트 1.2.422 업데이트 안내 (메카닉 리마스터)</a></li>
+          </ul>
+        `;
+        let crawlListCalls = 0;
+        let detailCalls = 0;
+        const mockFetch = vi.fn<typeof fetch>(async (input) => {
+          const url = String(input);
+          if (url.includes("open.api.nexon.com")) {
+            return new Response("Too Many Requests", { status: 429 });
+          }
+          if (url.endsWith("/News/Update")) {
+            crawlListCalls++;
+            return new Response(listHtml, { status: 200 });
+          }
+          detailCalls++;
+          throw new Error(`Regression: detail page crawled while paused (${url})`);
+        });
+
+        const result = await acquireNoticeForIngest({
+          args: parseArgs(["--server", "live", "--latest"]),
+          rawDir,
+          patchesDir,
+          apiKey: "rate_limited_key",
+          fetchImpl: mockFetch,
+          todayIso: "2026-12-26",
+        });
+
+        expect(result.paused).toBe(true);
+        if (result.paused) {
+          expect(result.patchId).toBe("1.2.422-live");
+          expect(result.publishedAt).toBe("2026-12-17");
+        }
+        expect(crawlListCalls).toBe(1);
+        expect(detailCalls).toBe(0);
+      });
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("falls through to detail loading when HTML crawl fallback encounters an unseen patch without list date or local meta", async () => {
+    await withTempDirs(async ({ rawDir, patchesDir }) => {
+      await writeFile(
+        path.join(patchesDir, "index.json"),
+        JSON.stringify(activeTestWeekIndex),
+        "utf-8",
+      );
+
+      const listHtml = `
+        <ul>
+          <li><a href="/news/update/820">클라이언트 1.2.423 업데이트 안내</a></li>
+        </ul>
+      `;
+      let detailCalls = 0;
+      const mockFetch = vi.fn<typeof fetch>(async (input) => {
+        const url = String(input);
+        if (url.endsWith("/News/Update")) {
+          return new Response(listHtml, { status: 200 });
+        }
+        detailCalls++;
+        return new Response(
+          `<div class="contents_wrap"><div class="qs_info_wrap"><p>2026.12.31</p></div><h1 class="qs_title">클라이언트 1.2.423 업데이트 안내</h1><div class="new_board_con"><p>신규 본섭 본문</p></div></div>`,
+          { status: 200 },
+        );
+      });
+
+      const result = await acquireNoticeForIngest({
+        args: parseArgs(["--server", "live", "--latest", "--crawl"]),
+        rawDir,
+        patchesDir,
+        fetchImpl: mockFetch,
+        todayIso: "2026-12-26",
+      });
+
+      expect(result.paused).toBe(false);
+      expect(detailCalls).toBe(1);
+      if (!result.paused) {
+        expect(result.fetched.publishedAt).toBe("2026-12-31");
+        expect(result.fetched.bodyText).toContain("신규 본섭 본문");
+      }
+    });
+  });
+
+  it("loads all split details in 1 list + N detail requests when a new live patch has publishedAt >= activeTest.publishedAt", async () => {
+    await withTempDirs(async ({ rawDir, patchesDir }) => {
+      await writeFile(
+        path.join(patchesDir, "index.json"),
+        JSON.stringify(activeTestWeekIndex),
+        "utf-8",
+      );
+
+      const newLiveNotices = [
+        {
+          title: "클라이언트 1.2.423 업데이트 안내 (이벤트)",
+          url: "https://maplestory.nexon.com/news/update/822",
+          notice_id: 822,
+          date: "2026-12-31T10:00+09:00",
+        },
+        {
+          title: "클라이언트 1.2.423 업데이트 안내 (컨텐츠)",
+          url: "https://maplestory.nexon.com/news/update/821",
+          notice_id: 821,
+          date: "2026-12-31T09:50+09:00",
+        },
+        {
+          title: "클라이언트 1.2.423 업데이트 안내 (직업)",
+          url: "https://maplestory.nexon.com/news/update/820",
+          notice_id: 820,
+          date: "2026-12-31T09:40+09:00",
+        },
+      ];
+
+      const makeFetch = () => {
+        const urls: string[] = [];
+        const fn = vi.fn<typeof fetch>(async (input) => {
+          const url = String(input);
+          urls.push(url);
+          if (url.endsWith("/notice-update")) {
+            return new Response(
+              JSON.stringify({ update_notice: newLiveNotices }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
+          const id = Number(new URL(url).searchParams.get("notice_id"));
+          const item = newLiveNotices.find((n) => n.notice_id === id)!;
+          return new Response(
+            JSON.stringify({
+              title: item.title,
+              url: item.url,
+              contents: `<div class="se-contents"><p>신규 본문 ${id}</p></div>`,
+              date: item.date,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        });
+        return { fn, urls };
+      };
+
+      const staged = makeFetch();
+      const result = await acquireNoticeForIngest({
+        args: parseArgs(["--server", "live", "--latest"]),
+        rawDir,
+        patchesDir,
+        apiKey: "valid_key",
+        fetchImpl: staged.fn,
+        todayIso: "2026-12-31",
+      });
+
+      expect(result.paused).toBe(false);
+      expect(staged.urls.filter((u) => u.endsWith("/notice-update"))).toHaveLength(1);
+      expect(staged.urls.filter((u) => u.includes("/notice-update/detail"))).toHaveLength(3);
+
+      const baseline = makeFetch();
+      const expected = await fetchLivePatchNoticeWithFallback({
+        latest: true,
+        apiKey: "valid_key",
+        fetchImpl: baseline.fn,
+      });
+
+      if (!result.paused) {
+        expect({ ...result.fetched, fetchedAt: "" }).toEqual({
+          ...expected,
+          fetchedAt: "",
+        });
+      }
+    });
   });
 });
 

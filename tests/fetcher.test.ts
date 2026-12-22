@@ -9,8 +9,10 @@ import {
   extractTestworldOperationPeriod,
   fetchLatestLiveNoticeViaCrawl,
   fetchLatestTestworldNotice,
+  fetchLiveNoticeDetails,
   fetchLivePatchNoticeWithFallback,
   fetchPatchNotice,
+  inspectLatestLiveNoticeWithFallback,
   isAllowedCrawlProxyTarget,
   isCloudflareBlockError,
   isGameMaintenanceError,
@@ -441,6 +443,176 @@ describe("fetchLivePatchNoticeWithFallback", () => {
     expect(res.bodyText).not.toContain("816");
     expect(res.sourceNotices).toHaveLength(2);
     expect(mockFetch).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("two-stage live fetcher (inspectLatestLiveNoticeWithFallback + fetchLiveNoticeDetails)", () => {
+  const splitApiNotices = [
+    {
+      title: "클라이언트 1.2.422 업데이트 안내 (이벤트)",
+      url: "https://maplestory.nexon.com/news/update/819",
+      notice_id: 819,
+      date: "2026-12-17T10:00+09:00",
+    },
+    {
+      title: "클라이언트 1.2.422 업데이트 안내 (컨텐츠, 개선사항 및 오류 수정)",
+      url: "https://maplestory.nexon.com/news/update/818",
+      notice_id: 818,
+      date: "2026-12-17T09:50+09:00",
+    },
+    {
+      title: "클라이언트 1.2.422 업데이트 안내 (메카닉 리마스터)",
+      url: "https://maplestory.nexon.com/news/update/817",
+      notice_id: 817,
+      date: "2026-12-17T09:40+09:00",
+    },
+    {
+      title: "클라이언트 1.2.421 업데이트 안내",
+      url: "https://maplestory.nexon.com/news/update/816",
+      notice_id: 816,
+      date: "2026-11-19T10:00+09:00",
+    },
+  ];
+
+  function createSplitApiFetch() {
+    const requestedUrls: string[] = [];
+    const mockFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.endsWith("/notice-update")) {
+        return new Response(JSON.stringify({ update_notice: splitApiNotices }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      const id = Number(new URL(url).searchParams.get("notice_id"));
+      const item = splitApiNotices.find((n) => n.notice_id === id);
+      return new Response(
+        JSON.stringify({
+          title: item?.title ?? `공지 ${id}`,
+          url: item?.url ?? `https://maplestory.nexon.com/news/update/${id}`,
+          contents: `<div class="se-contents"><p>본문 ${id}</p><img src="/img/${id}.png" /></div>`,
+          date: item?.date ?? "2026-12-17T10:00+09:00",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+    return { mockFetch, requestedUrls };
+  }
+
+  it("inspects list metadata with 1 request and 0 detail requests, then loads details without repeating list fetch", async () => {
+    const { mockFetch, requestedUrls } = createSplitApiFetch();
+
+    const candidate = await inspectLatestLiveNoticeWithFallback({
+      apiKey: "valid_key",
+      fetchImpl: mockFetch,
+    });
+
+    expect(candidate.source).toBe("nexon-api");
+    expect(candidate.version).toBe("1.2.422");
+    expect(candidate.primaryTitle).toBe("클라이언트 1.2.422 업데이트 안내 (이벤트)");
+    expect(candidate.publishedAt).toBe("2026-12-17");
+    expect(candidate.notices).toHaveLength(3);
+    expect(requestedUrls).toHaveLength(1);
+    expect(requestedUrls[0]).toMatch(/\/notice-update$/);
+
+    const twoStageResult = await fetchLiveNoticeDetails(candidate, {
+      apiKey: "valid_key",
+      fetchImpl: mockFetch,
+    });
+
+    // Total requests across both stages: 1 list + 3 details (never re-lists)
+    expect(requestedUrls.filter((u) => u.endsWith("/notice-update"))).toHaveLength(1);
+    expect(requestedUrls.filter((u) => u.includes("/notice-update/detail"))).toHaveLength(3);
+
+    // Output matches fetchLivePatchNoticeWithFallback identically (ignoring fetchedAt timestamp)
+    const { mockFetch: wrapperFetch } = createSplitApiFetch();
+    const wrapperResult = await fetchLivePatchNoticeWithFallback({
+      latest: true,
+      apiKey: "valid_key",
+      fetchImpl: wrapperFetch,
+    });
+
+    expect({ ...twoStageResult, fetchedAt: "" }).toEqual({
+      ...wrapperResult,
+      fetchedAt: "",
+    });
+  });
+
+  it("falls back to HTML crawl list in stage 1 without fetching detail pages and propagates maintenance/Cloudflare errors", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const listHtml = `
+      <ul>
+        <li><a href="/news/update/819">클라이언트 1.2.422 업데이트 안내 (이벤트)</a></li>
+        <li><a href="/news/update/818">클라이언트 1.2.422 업데이트 안내 (컨텐츠)</a></li>
+        <li><a href="/news/update/817">클라이언트 1.2.422 업데이트 안내 (메카닉 리마스터)</a></li>
+        <li><a href="/news/update/816">클라이언트 1.2.421 업데이트 안내</a></li>
+      </ul>
+    `;
+    const requestedUrls: string[] = [];
+    const fallbackFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.includes("open.api.nexon.com")) {
+        return new Response("Rate Limited", { status: 429 });
+      }
+      if (url.endsWith("/News/Update")) {
+        return new Response(listHtml, { status: 200 });
+      }
+      throw new Error(`Unexpected detail fetch during stage 1: ${url}`);
+    });
+
+    try {
+      const candidate = await inspectLatestLiveNoticeWithFallback({
+        apiKey: "rate_limited_key",
+        fetchImpl: fallbackFetch,
+      });
+
+      expect(candidate.source).toBe("html-crawl");
+      expect(candidate.version).toBe("1.2.422");
+      expect(candidate.publishedAt).toBeUndefined();
+      expect(candidate.notices).toHaveLength(3);
+      expect(requestedUrls.filter((u) => u.endsWith("/News/Update"))).toHaveLength(1);
+      expect(requestedUrls.filter((u) => /\/news\/update\/\d+$/i.test(u))).toHaveLength(0);
+
+      // Cloudflare 403 propagation in stage 1
+      const cfFetch = vi.fn<typeof fetch>(async () =>
+        new Response("Forbidden", {
+          status: 403,
+          headers: { server: "cloudflare", "cf-ray": "stage1-ray" },
+        }),
+      );
+      await expect(
+        inspectLatestLiveNoticeWithFallback({
+          preferCrawl: true,
+          fetchImpl: cfFetch,
+        }),
+      ).rejects.toBeInstanceOf(CloudflareBlockError);
+
+      // GameMaintenanceError propagation when API returns OPENAPI00010 and crawl fails
+      const maintFetch = vi.fn<typeof fetch>(async (input) => {
+        if (String(input).includes("open.api.nexon.com")) {
+          return new Response(
+            JSON.stringify({
+              error: { name: "OPENAPI00010", message: "Maintenance" },
+            }),
+            { status: 400, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response("Forbidden", {
+          status: 403,
+          headers: { server: "cloudflare", "cf-ray": "maint-ray" },
+        });
+      });
+      await expect(
+        inspectLatestLiveNoticeWithFallback({
+          apiKey: "valid_key",
+          fetchImpl: maintFetch,
+        }),
+      ).rejects.toBeInstanceOf(GameMaintenanceError);
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });
 
