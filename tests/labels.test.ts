@@ -3,6 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   IMPACT_LABEL,
+  formatDiffCategoryLabel,
   formatPersonaBadgeText,
   selectSlimPersonaBadge,
 } from "@/lib/labels";
@@ -134,5 +135,21 @@ describe("selectSlimPersonaBadge", () => {
     expect(result.hiddenHasNerf).toBe(true);
     expect(result.hiddenHasMixed).toBe(false);
     expect(result.overflowToneClass).toBe(IMPACT_LABEL.nerf.toneClass);
+  });
+});
+
+describe("formatDiffCategoryLabel", () => {
+  it("maps known category keys to Korean labels and returns unknown keys unchanged", () => {
+    expect(formatDiffCategoryLabel("bm")).toBe("BM");
+    expect(formatDiffCategoryLabel("economy")).toBe("경제");
+    expect(formatDiffCategoryLabel("custom_tag")).toBe("custom_tag");
+  });
+
+  it("returns Object.prototype key names unchanged instead of leaking inherited properties", () => {
+    for (const key of ["toString", "constructor", "valueOf", "__proto__"]) {
+      const label = formatDiffCategoryLabel(key);
+      expect(typeof label).toBe("string");
+      expect(label).toBe(key);
+    }
   });
 });

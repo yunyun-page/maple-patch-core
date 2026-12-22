@@ -157,7 +157,9 @@ export function selectSlimPersonaBadge(
 
 /** 수정 공지 변경점 카테고리 키(예: "bm")를 한글 라벨로 변환합니다. 매핑이 없으면 원문 반환. */
 export function formatDiffCategoryLabel(raw: string): string {
-  return raw in CATEGORY_LABEL ? CATEGORY_LABEL[raw as Category] : raw;
+  return Object.hasOwn(CATEGORY_LABEL, raw)
+    ? CATEGORY_LABEL[raw as Category]
+    : raw;
 }
 
 /** 밸런스 구조 태그의 언더스코어(예: "패시브_공격력_감소")를 공백으로 읽기 좋게 정리합니다. */
