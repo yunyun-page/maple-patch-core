@@ -14,6 +14,10 @@ const SHA = "bdbb2966e88f68f2248db8d19a9c6e6511e7b11c";
 const NEWER_SHA = "9999999999999999999999999999999999999999";
 const OLDER_SHA = "084ccc9cc6395802bd1680e69e785169d8b80115";
 
+// 병렬 테스트 실행 시 타이머 지터를 감안한 넉넉한 wall-clock 상한입니다.
+// 동시성 자체는 각 테스트의 maxInFlight 단언으로 검증합니다.
+const MAX_ELAPSED_MS = 2_000;
+
 const PASSING: LiveVerificationInput = {
   expectedSha: SHA,
   buildId: SHA,
@@ -334,19 +338,25 @@ describe("verifyLiveTarget", () => {
     expect(result.attempts).toBe(1);
     expect(maxInFlight).toBe(2);
     expect(fetchCalls).toBe(0);
-    // Both 60ms HTTP requests run concurrently, so wall-clock stays well below 2x sequential (120ms).
-    expect(elapsedMs).toBeLessThan(httpLatencyMs * 1.8);
+    // Concurrency is asserted via maxInFlight above; keep only a generous wall-clock
+    // upper bound so timer jitter under parallel test runs cannot cause flakes.
+    expect(elapsedMs).toBeLessThan(MAX_ELAPSED_MS);
     logSpy.mockRestore();
   });
 
-  it("retries stale builds without spawning git fetch and finishes faster than sequential", async () => {
+  it("retries stale builds without spawning git fetch and fetches each attempt concurrently", async () => {
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
     const httpLatencyMs = 40;
     let attempt = 0;
     let gitFetchCalls = 0;
+    let inFlight = 0;
+    let maxInFlight = 0;
 
     const fetchText = vi.fn(async (url: string) => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
       await new Promise((resolve) => setTimeout(resolve, httpLatencyMs));
+      inFlight--;
       if (url.endsWith("/version.json")) {
         attempt++;
         const currentBuildId = attempt < 2 ? OLDER_SHA : NEWER_SHA;
@@ -383,9 +393,11 @@ describe("verifyLiveTarget", () => {
 
     expect(result.errors).toEqual([]);
     expect(result.attempts).toBe(2);
+    expect(maxInFlight).toBe(2);
     expect(gitFetchCalls).toBe(0);
-    // 2 attempts x 40ms concurrent (~80ms), well below 2 attempts x (40+40)ms sequential (160ms).
-    expect(elapsedMs).toBeLessThan(httpLatencyMs * 3.2);
+    // Concurrency is asserted via maxInFlight above; keep only a generous wall-clock
+    // upper bound so timer jitter under parallel test runs cannot cause flakes.
+    expect(elapsedMs).toBeLessThan(MAX_ELAPSED_MS);
     logSpy.mockRestore();
   });
 
