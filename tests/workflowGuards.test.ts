@@ -99,4 +99,24 @@ describe("workflow SHA guards", () => {
     expect(syncReusable).toContain('INGEST_CF_MAX_CONSECUTIVE_BLOCKS: "3"');
     expect(syncReusable).toContain("steps.ingest.outputs.cf_state_dirty == 'true'");
   });
+
+  it("sync workflows grant issues: write and configure proxy fallback, wall-clock deferral caps, and non-blocking issue alerts", () => {
+    for (const wf of [syncReusable, syncLive, syncTest]) {
+      expect(wf).toContain("issues: write");
+    }
+    expect(syncReusable).toContain(
+      "INGEST_CRAWL_PROXY_URL: ${{ secrets.INGEST_CRAWL_PROXY_URL }}",
+    );
+    expect(syncReusable).toContain("INGEST_CF_MAX_DEFERRAL_HOURS:");
+    expect(syncReusable).toContain("INGEST_MAINTENANCE_MAX_DEFERRAL_HOURS:");
+    expect(syncReusable).toContain("name: Manage ingest alert issue");
+    expect(syncReusable).toContain("continue-on-error: true");
+    expect(syncReusable).toContain("steps.ingest.outputs.alert_needed == 'true'");
+    expect(syncReusable).toContain("steps.ingest.outputs.ingest_status == 'ok'");
+    expect(syncReusable).toContain("npm run ingest:alert");
+    // Alert step must run after commit step so it never blocks or fails commits
+    expect(syncReusable.indexOf("name: Manage ingest alert issue")).toBeGreaterThan(
+      syncReusable.indexOf("name: Commit and push updated patch JSON"),
+    );
+  });
 });

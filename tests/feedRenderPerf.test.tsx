@@ -246,7 +246,9 @@ describe("AxiosPatchFeed scroll, hover, and memoization performance", () => {
     });
 
     // Open desktop split-pane by clicking first card
-    const firstGridCard = container.querySelector("#item-item-0") as HTMLElement;
+    const firstGridCard = container.querySelector(
+      "#item-item-0 button.card-open-trigger",
+    ) as HTMLElement;
     act(() => {
       firstGridCard.click();
     });
@@ -361,7 +363,11 @@ describe("AxiosPatchFeed scroll, hover, and memoization performance", () => {
 
     // Open split-pane with item-0 active
     act(() => {
-      (container.querySelector("#item-item-0") as HTMLElement).click();
+      (
+        container.querySelector(
+          "#item-item-0 button.card-open-trigger",
+        ) as HTMLElement
+      ).click();
     });
     flushRaf();
 
@@ -384,7 +390,11 @@ describe("AxiosPatchFeed scroll, hover, and memoization performance", () => {
     });
 
     act(() => {
-      (container.querySelector("#item-item-0") as HTMLElement).click();
+      (
+        container.querySelector(
+          "#item-item-0 button.card-open-trigger",
+        ) as HTMLElement
+      ).click();
     });
 
     const railList = container.querySelector("#detail-rail-list") as HTMLDivElement;
@@ -451,7 +461,11 @@ describe("AxiosPatchFeed scroll, hover, and memoization performance", () => {
     });
 
     act(() => {
-      (container.querySelector("#item-item-0") as HTMLElement).click();
+      (
+        container.querySelector(
+          "#item-item-0 button.card-open-trigger",
+        ) as HTMLElement
+      ).click();
     });
 
     // Pending rAFs from RailScrollSlider mount have not flushed yet

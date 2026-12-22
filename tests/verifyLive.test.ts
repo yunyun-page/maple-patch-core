@@ -5,6 +5,7 @@ import {
 } from "@/lib/verifyLive";
 import {
   buildIdCoversExpectedSha,
+  parseBuildIdFromVersionJson,
   verifyLiveTarget,
   type GitCommandRunner,
 } from "../scripts/verify-live";
@@ -86,6 +87,28 @@ describe("evaluateLiveVerification", () => {
   });
 });
 
+describe("parseBuildIdFromVersionJson", () => {
+  it("returns trimmed buildId when version.json contains a non-empty string", () => {
+    expect(parseBuildIdFromVersionJson(JSON.stringify({ buildId: SHA }))).toBe(
+      SHA,
+    );
+    expect(
+      parseBuildIdFromVersionJson(JSON.stringify({ buildId: `  ${SHA}  ` })),
+    ).toBe(SHA);
+  });
+
+  it("returns null for non-string, empty, or malformed JSON values", () => {
+    expect(parseBuildIdFromVersionJson(JSON.stringify({ buildId: "" }))).toBeNull();
+    expect(parseBuildIdFromVersionJson(JSON.stringify({ buildId: "   " }))).toBeNull();
+    expect(parseBuildIdFromVersionJson(JSON.stringify({ buildId: 1234567890 }))).toBeNull();
+    expect(parseBuildIdFromVersionJson(JSON.stringify({ buildId: true }))).toBeNull();
+    expect(parseBuildIdFromVersionJson(JSON.stringify({ buildId: null }))).toBeNull();
+    expect(parseBuildIdFromVersionJson(JSON.stringify({ buildId: ["abc"] }))).toBeNull();
+    expect(parseBuildIdFromVersionJson("null")).toBeNull();
+    expect(parseBuildIdFromVersionJson("not-json")).toBeNull();
+  });
+});
+
 function gitExitError(code: number, message = `git exited with ${code}`): Error & { code: number } {
   const err = new Error(message) as Error & { code: number };
   err.code = code;
@@ -100,6 +123,57 @@ describe("buildIdCoversExpectedSha", () => {
     expect(await buildIdCoversExpectedSha(SHA, null, { runGit })).toBeNull();
     expect(runGit).not.toHaveBeenCalled();
   });
+
+  it.each(["--help", "--all", "-a", "-1234567"])(
+    "rejects leading-dash buildId (%s) without invoking git",
+    async (maliciousBuildId) => {
+      const runGit = vi.fn<GitCommandRunner>();
+
+      await expect(
+        buildIdCoversExpectedSha(SHA, maliciousBuildId, { runGit }),
+      ).resolves.toBeNull();
+      await expect(
+        buildIdCoversExpectedSha(maliciousBuildId, maliciousBuildId, { runGit }),
+      ).resolves.toBeNull();
+      expect(runGit).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["--help", "--all", "-a"])(
+    "rejects leading-dash expectedSha (%s) without invoking git",
+    async (maliciousExpectedSha) => {
+      const runGit = vi.fn<GitCommandRunner>();
+
+      await expect(
+        buildIdCoversExpectedSha(maliciousExpectedSha, SHA, { runGit }),
+      ).resolves.toBeNull();
+      expect(runGit).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["not-a-sha", "HEAD", "origin/main", "zzzzzzz", "123456", "a".repeat(41)])(
+    "rejects non-hex or out-of-range buildId (%s) without invoking git",
+    async (invalidBuildId) => {
+      const runGit = vi.fn<GitCommandRunner>();
+
+      await expect(
+        buildIdCoversExpectedSha(SHA, invalidBuildId, { runGit }),
+      ).resolves.toBeNull();
+      expect(runGit).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([String(Date.now()), "1712345678901", "1712345678"])(
+    "returns null for numeric timestamp fallback buildId (%s) without invoking git",
+    async (timestampBuildId) => {
+      const runGit = vi.fn<GitCommandRunner>();
+
+      await expect(
+        buildIdCoversExpectedSha(SHA, timestampBuildId, { runGit }),
+      ).resolves.toBeNull();
+      expect(runGit).not.toHaveBeenCalled();
+    },
+  );
 
   it("returns true immediately without running git when buildId matches expectedSha", async () => {
     const runGit = vi.fn<GitCommandRunner>();
@@ -116,7 +190,7 @@ describe("buildIdCoversExpectedSha", () => {
     expect(result).toBe(true);
     expect(runGit).toHaveBeenCalledTimes(1);
     expect(runGit).toHaveBeenCalledWith(
-      ["merge-base", "--is-ancestor", SHA, NEWER_SHA],
+      ["merge-base", "--is-ancestor", "--", SHA, NEWER_SHA],
       { timeout: 15_000 },
     );
   });
@@ -129,7 +203,7 @@ describe("buildIdCoversExpectedSha", () => {
     expect(result).toBe(false);
     expect(runGit).toHaveBeenCalledTimes(1);
     expect(runGit).toHaveBeenCalledWith(
-      ["merge-base", "--is-ancestor", SHA, OLDER_SHA],
+      ["merge-base", "--is-ancestor", "--", SHA, OLDER_SHA],
       { timeout: 15_000 },
     );
   });
@@ -145,9 +219,9 @@ describe("buildIdCoversExpectedSha", () => {
 
     expect(result).toBe(true);
     expect(runGit.mock.calls.map(([args]) => args)).toEqual([
-      ["merge-base", "--is-ancestor", SHA, NEWER_SHA],
+      ["merge-base", "--is-ancestor", "--", SHA, NEWER_SHA],
       ["fetch", "--no-tags", "origin", "main"],
-      ["merge-base", "--is-ancestor", SHA, NEWER_SHA],
+      ["merge-base", "--is-ancestor", "--", SHA, NEWER_SHA],
     ]);
   });
 
@@ -162,9 +236,9 @@ describe("buildIdCoversExpectedSha", () => {
 
     expect(result).toBe(false);
     expect(runGit.mock.calls.map(([args]) => args)).toEqual([
-      ["merge-base", "--is-ancestor", SHA, OLDER_SHA],
+      ["merge-base", "--is-ancestor", "--", SHA, OLDER_SHA],
       ["fetch", "--no-tags", "origin", "main"],
-      ["merge-base", "--is-ancestor", SHA, OLDER_SHA],
+      ["merge-base", "--is-ancestor", "--", SHA, OLDER_SHA],
     ]);
   });
 
@@ -289,7 +363,7 @@ describe("verifyLiveTarget", () => {
         gitFetchCalls++;
         return { stdout: "", stderr: "" };
       }
-      if (args[3] === OLDER_SHA) {
+      if (args[4] === OLDER_SHA) {
         throw gitExitError(1);
       }
       return { stdout: "", stderr: "" };
@@ -356,5 +430,31 @@ describe("verifyLiveTarget", () => {
     expect(gitFetchCalls).toBe(1);
     logSpy.mockRestore();
     warnSpy.mockRestore();
+  });
+
+  it("ignores non-SHA buildId values from /version.json without invoking git", async () => {
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const fetchText = vi.fn(async (url: string) => {
+      if (url.endsWith("/version.json")) {
+        return { status: 200, text: JSON.stringify({ buildId: "--help" }) };
+      }
+      return { status: 200, text: PASSING.patchPageHtml };
+    });
+    const runGit = vi.fn<GitCommandRunner>();
+
+    const result = await verifyLiveTarget({
+      baseUrl: "https://example.test",
+      expectedSha: SHA,
+      target: TARGET,
+      fetchText,
+      runGit,
+      retryDelayMs: 0,
+      sleep: async () => {},
+    });
+
+    expect(result.buildId).toBe("--help");
+    expect(result.errors).toEqual([]);
+    expect(runGit).not.toHaveBeenCalled();
+    logSpy.mockRestore();
   });
 });

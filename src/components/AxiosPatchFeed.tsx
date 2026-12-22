@@ -1,4 +1,4 @@
-import { LayoutGrid, PanelLeft } from "lucide-react";
+import { LayoutGrid, PanelLeft, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LG_MEDIA_QUERY, useMediaQuery } from "@/hooks/useMediaQuery";
 import { rankPatchItems } from "@/algorithms/ranking";
@@ -210,18 +210,31 @@ export function AxiosPatchFeed({
   );
 
   const handleCloseModal = useCallback(() => {
+    const closingOverview = overviewOpen;
     const closingItemId = expandedItemId;
     setOverviewOpen(false);
     setExpandedItemId(null);
-    // Desktop pane: return focus to the originating grid card once it remounts.
-    if (closingItemId && isDesktop) {
+    // Desktop pane: return focus to the originating grid trigger once it remounts.
+    if (isDesktop && (closingOverview || closingItemId)) {
       window.requestAnimationFrame(() => {
-        document
-          .getElementById(`item-${closingItemId}`)
-          ?.focus({ preventScroll: true });
+        const container = closingOverview
+          ? document.getElementById("patch-overview-open-btn")
+          : closingItemId
+            ? (document.getElementById(`item-${closingItemId}`) ??
+              document.getElementById(`item-slim-${closingItemId}`))
+            : null;
+        const target =
+          container instanceof HTMLButtonElement
+            ? container
+            : (container?.querySelector<HTMLButtonElement>(
+                "button.card-open-trigger",
+              ) ??
+              null);
+        const focusTarget = target ?? document.getElementById("main-content");
+        focusTarget?.focus({ preventScroll: true });
       });
     }
-  }, [expandedItemId, isDesktop]);
+  }, [overviewOpen, expandedItemId, isDesktop]);
 
   // Reconcile the desktop split-pane selection against a new candidate set
   // (shared by category and search changes): keep the current item when it
@@ -833,8 +846,17 @@ export function AxiosPatchFeed({
                 className="rail-scroll-mask modal-scroll-hidden min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-xl [scroll-behavior:auto]"
               >
                 <div className="min-w-0 pb-12">
-                  <div className="px-5 sm:px-8 pt-5 sm:pt-7 pb-0">
-                    {currentSlide.header}
+                  <div className="px-5 sm:px-8 pt-5 sm:pt-7 pb-0 flex items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">{currentSlide.header}</div>
+                    <button
+                      type="button"
+                      onClick={handleCloseModal}
+                      className="h-10 w-10 -mr-2 -mt-1.5 inline-flex items-center justify-center rounded-lg ui-ink-muted hover:ui-ink hover:bg-[var(--pill-bg)] transition-colors cursor-pointer shrink-0"
+                      aria-label="닫기"
+                      title="닫기 (Esc)"
+                    >
+                      <X className="h-5 w-5" aria-hidden="true" />
+                    </button>
                   </div>
                   {currentSlide.body}
                 </div>
