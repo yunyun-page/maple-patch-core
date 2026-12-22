@@ -78,12 +78,33 @@ describe("workflow SHA guards", () => {
 
   it("all workflows pin Node 24 compatible checkout/setup-node actions (@v7) with no deprecated @v4", () => {
     const rescore = readWorkflow("rescore-latest.yml");
-    for (const wf of [deploy, syncReusable, rescore]) {
+    const securityAudit = readWorkflow("security-audit.yml");
+    for (const wf of [deploy, syncReusable, rescore, securityAudit]) {
       expect(wf).not.toContain("actions/checkout@v4");
       expect(wf).not.toContain("actions/setup-node@v4");
       expect(wf).toContain("actions/checkout@v7");
       expect(wf).toContain("actions/setup-node@v7");
     }
+  });
+
+  it("decouples npm audit from deploy.yml into a dedicated security-audit.yml workflow", () => {
+    const securityAudit = readWorkflow("security-audit.yml");
+    expect(deploy).not.toContain("npm audit");
+
+    expect(securityAudit).toContain("contents: read");
+    expect(securityAudit).toContain("pull_request:");
+    expect(securityAudit).toContain("package.json");
+    expect(securityAudit).toContain("package-lock.json");
+    expect(securityAudit).toContain("workflow_dispatch:");
+    expect(securityAudit).toContain("node-version: 24");
+    expect(securityAudit).toContain("cache: npm");
+    expect(securityAudit).toContain("run: npm ci");
+    expect(securityAudit).toContain("run: npm audit --audit-level=high");
+
+    const cronMatch = securityAudit.match(/cron:\s*["']([^"']+)["']/);
+    expect(cronMatch).not.toBeNull();
+    const minuteField = cronMatch![1].trim().split(/\s+/)[0];
+    expect(minuteField).not.toBe("0");
   });
 
   it("sync workflows avoid congested minute-0 cron schedules", () => {
