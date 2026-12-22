@@ -9,12 +9,51 @@ import { evaluateLiveVerification } from "@/lib/verifyLive";
 
 const execFileAsync = promisify(execFile);
 
+export const DEFAULT_MAX_ATTEMPTS = 3;
+export const DEFAULT_INTERVAL_SECONDS = 15;
+
 export interface VerifyArgs {
   baseUrl: string;
   expectedSha: string;
   indexPath: string;
   server?: "live" | "test";
   patchId?: string;
+  maxAttempts: number;
+  intervalSeconds: number;
+}
+
+function parsePositiveIntArg(
+  map: Map<string, string | boolean>,
+  key: string,
+  fallback: number,
+): number {
+  if (!map.has(key)) return fallback;
+  const raw = map.get(key);
+  if (typeof raw !== "string" || !/^\d+$/.test(raw.trim())) {
+    throw new Error(`--${key}는 1 이상의 정수여야 합니다: ${String(raw)}`);
+  }
+  const parsed = Number(raw.trim());
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    throw new Error(`--${key}는 1 이상의 정수여야 합니다: ${raw}`);
+  }
+  return parsed;
+}
+
+function parsePositiveNumberArg(
+  map: Map<string, string | boolean>,
+  key: string,
+  fallback: number,
+): number {
+  if (!map.has(key)) return fallback;
+  const raw = map.get(key);
+  if (typeof raw !== "string" || !raw.trim()) {
+    throw new Error(`--${key}는 0보다 큰 숫자여야 합니다: ${String(raw)}`);
+  }
+  const parsed = Number(raw.trim());
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw new Error(`--${key}는 0보다 큰 숫자여야 합니다: ${raw}`);
+  }
+  return parsed;
 }
 
 export function parseVerifyArgs(argv: string[]): VerifyArgs {
@@ -47,6 +86,12 @@ export function parseVerifyArgs(argv: string[]): VerifyArgs {
     indexPath: str("index") ?? "data/patches/index.json",
     server,
     patchId: str("patch-id"),
+    maxAttempts: parsePositiveIntArg(map, "max-attempts", DEFAULT_MAX_ATTEMPTS),
+    intervalSeconds: parsePositiveNumberArg(
+      map,
+      "interval-seconds",
+      DEFAULT_INTERVAL_SECONDS,
+    ),
   };
 }
 
@@ -197,8 +242,8 @@ export async function verifyLiveTarget(
     baseUrl,
     expectedSha,
     target,
-    maxAttempts = 3,
-    retryDelayMs = 15_000,
+    maxAttempts = DEFAULT_MAX_ATTEMPTS,
+    retryDelayMs = DEFAULT_INTERVAL_SECONDS * 1000,
     fetchText: fetchUrl = fetchText,
     runGit = defaultGitRunner,
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -247,7 +292,7 @@ export async function verifyLiveTarget(
       patchPageHtml: patchRes.text,
     });
 
-    const retryable = covers === false || patchRes.status !== 200;
+    const retryable = covers !== true || patchRes.status !== 200;
     if (errors.length === 0 || !retryable || attempt === maxAttempts) {
       break;
     }
@@ -310,15 +355,18 @@ async function main(): Promise<void> {
   );
   const target = selectTargetEntry(index, args);
 
+  const maxWaitSeconds = (args.maxAttempts - 1) * args.intervalSeconds;
   console.log(
-    `[verify-live] base=${args.baseUrl} expectedSha=${args.expectedSha.slice(0, 12)} target=${target.id} (v${target.version}, ${target.server})`,
+    `[verify-live] base=${args.baseUrl} expectedSha=${args.expectedSha.slice(0, 12)} target=${target.id} (v${target.version}, ${target.server}) maxAttempts=${args.maxAttempts} interval=${args.intervalSeconds}s (maxWait=${maxWaitSeconds}s)`,
   );
 
-  // 다른 워크플로의 배포가 진행 중일 수 있어, 명백히 오래된 빌드/미반영일 때만 잠깐 재시도합니다.
+  // 다른 워크플로의 배포가 진행 중일 수 있어, 기대 커밋 커버가 확인되지 않거나 페이지가 미반영일 때 재시도합니다.
   const { buildId, errors } = await verifyLiveTarget({
     baseUrl: args.baseUrl,
     expectedSha: args.expectedSha,
     target,
+    maxAttempts: args.maxAttempts,
+    retryDelayMs: args.intervalSeconds * 1000,
   });
 
   if (errors.length > 0) {
