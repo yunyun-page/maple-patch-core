@@ -723,6 +723,7 @@ interface RawRefinementEntry {
   id?: unknown;
   categories?: unknown;
   baseScore?: unknown;
+  persona_impacts?: unknown;
   warnings?: unknown;
   changeType?: unknown;
   diff_from_prev?: unknown;
@@ -1403,6 +1404,9 @@ function applyRefinementEntries(
       typeof ref.baseScore === "string"
     ) {
       next.baseScore = ref.baseScore;
+    }
+    if (Array.isArray(ref.persona_impacts) && ref.persona_impacts.length > 0) {
+      next.persona_impacts = ref.persona_impacts;
     }
     if (Array.isArray(ref.warnings)) {
       next.warnings = ref.warnings;
