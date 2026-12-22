@@ -12,6 +12,7 @@ interface PatchOverviewCardProps {
   patch: PatchFeedSummary;
   lifecycle?: PatchLifecycleInfo;
   activeTestPatch?: PatchIndexEntry | null;
+  activeTestPatchHref?: string;
   isFocused: boolean;
   onOpen: () => void;
 }
@@ -20,6 +21,7 @@ export const PatchOverviewCard = memo(function PatchOverviewCard({
   patch,
   lifecycle,
   activeTestPatch,
+  activeTestPatchHref,
   isFocused,
   onOpen,
 }: PatchOverviewCardProps) {
@@ -53,7 +55,7 @@ export const PatchOverviewCard = memo(function PatchOverviewCard({
           )}
           {activeTestPatch && patch.server === "live" && (
             <a
-              href={`/patches/${activeTestPatch.id}`}
+              href={activeTestPatchHref ?? `/patches/${activeTestPatch.id}`}
               className="relative z-10 inline-flex items-center px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-control)] hover:border-[var(--accent-vivid)] text-xs font-semibold text-[var(--tone-positive)] transition-colors before:absolute before:inset-x-0 before:-inset-y-3 before:content-['']"
             >
               v{activeTestPatch.version} 테섭 주간 보기 →

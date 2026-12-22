@@ -118,6 +118,9 @@ describe("AxiosPatchFeed scroll, hover, and memoization performance", () => {
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT =
       true;
+    // URL 쿼리·localStorage 복원이 테스트 간에 누수되지 않도록 초기화합니다.
+    window.history.replaceState(null, "", "/");
+    window.localStorage.clear();
     cardRenderLog.length = 0;
     overviewRenderCount.current = 0;
     rafQueue = new Map();
