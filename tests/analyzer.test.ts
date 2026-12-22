@@ -2260,3 +2260,96 @@ describe("authoritative metadata isolation in Pass 1", () => {
     expect(result.patch.periodEnd).toBe("2026-12-14");
   });
 });
+
+
+describe("rescorePatchWithGemini persona impacts", () => {
+  it("rescorePatchWithGemini passes persona_impacts to Pass 2 and merges refined persona_impacts through validator", async () => {
+    const basePatch = {
+      id: "1.2.999-live",
+      version: "1.2.999",
+      server: "live" as const,
+      title: "테스트 패치",
+      publishedAt: "2026-12-12",
+      updatedAt: "2026-12-12",
+      sourceUrl: "https://maplestory.nexon.com/news/update/999",
+      previousVersionId: null,
+      tldr: ["요약1", "요약2", "요약3"] as [string, string, string],
+      diff_from_prev: [],
+      items: [
+        {
+          id: "pcbang-event",
+          baseScore: 52,
+          categories: ["reward" as const, "pcbang" as const],
+          title: "프리미엄 PC방 접속 보상",
+          summary: "PC방 누적 접속 보상 이벤트",
+          details: [],
+          persona_impacts: [
+            {
+              group: "all" as const,
+              impact: "buff" as const,
+              reason: "PC방 보상 지급",
+            },
+          ],
+          warnings: [],
+          diff_from_prev: null,
+        },
+      ],
+    };
+
+    const impl = vi.fn(
+      async (req: GeminiGenerateRequest): Promise<GeminiGenerateResponse> => {
+        expect(req.contents).toContain('"persona_impacts"');
+        return {
+          text: JSON.stringify({
+            refinements: [
+              {
+                id: "pcbang-event",
+                categories: ["reward", "pcbang"],
+                baseScore: 52,
+                persona_impacts: [
+                  {
+                    group: "저스펙",
+                    impact: "buff",
+                    reason: "자석펫 체험 지원",
+                  },
+                  {
+                    group: "high_spec",
+                    impact: "buff",
+                    reason: "솔 에르다 조각 수급",
+                  },
+                ],
+                warnings: [],
+                changeType: null,
+                diff_from_prev: null,
+              },
+            ],
+          }),
+          modelVersion: req.model,
+          usageMetadata: { totalTokenCount: 420 },
+        };
+      },
+    );
+
+    const rescored = await rescorePatchWithGemini(basePatch, {
+      apiKey: "test-key",
+      geminiGenerateImpl: impl,
+      retryDelayMs: 0,
+    });
+
+    expect(rescored.patch.items[0].persona_impacts).toEqual([
+      {
+        group: "low_spec",
+        impact: "buff",
+        reason: "자석펫 체험 지원",
+      },
+      {
+        group: "high_spec",
+        impact: "buff",
+        reason: "솔 에르다 조각 수급",
+      },
+    ]);
+    expect(
+      rescored.notes.some((n) => n.includes("[페르소나 그룹 별칭 정규화]")),
+    ).toBe(true);
+  });
+});

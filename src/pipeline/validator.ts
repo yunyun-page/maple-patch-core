@@ -16,6 +16,8 @@ import {
   type Category,
   type PatchItem,
   type PatchSummary,
+  type PersonaGroup,
+  type PersonaImpact,
   type RevisionKind,
 } from "@/lib/schema";
 
@@ -99,16 +101,122 @@ const IMPACT_ALIASES = new Map<string, "buff" | "nerf" | "neutral" | "mixed">([
   ["중립", "neutral"],
 ]);
 
-const VALID_PERSONA_GROUPS = new Set([
-  "all",
-  "single_world",
-  "multi_world_boss",
-  "low_spec",
-  "mid_spec",
-  "high_spec",
-  "cosmetic",
-  "job_specific",
-]);
+const PERSONA_GROUP_ALIASES: Record<string, PersonaGroup> = {
+  all: "all",
+  전체: "all",
+  전유저: "all",
+  "전 유저": "all",
+  공통: "all",
+  모두: "all",
+  일반: "all",
+  universal: "all",
+  everyone: "all",
+  single_world: "single_world",
+  singleworld: "single_world",
+  "single-world": "single_world",
+  "single world": "single_world",
+  단일월드: "single_world",
+  "단일 월드": "single_world",
+  단일서버: "single_world",
+  본섭: "single_world",
+  챌린저스: "single_world",
+  챌린저스월드: "single_world",
+  "챌린저스 월드": "single_world",
+  challengers: "single_world",
+  multi_world_boss: "multi_world_boss",
+  multiworldboss: "multi_world_boss",
+  "multi-world-boss": "multi_world_boss",
+  "multi world boss": "multi_world_boss",
+  multi_world: "multi_world_boss",
+  multiworld: "multi_world_boss",
+  "multi-world": "multi_world_boss",
+  멀티월드: "multi_world_boss",
+  "멀티 월드": "multi_world_boss",
+  멀티월드보돌: "multi_world_boss",
+  "멀티월드 보돌": "multi_world_boss",
+  보돌: "multi_world_boss",
+  다계정: "multi_world_boss",
+  다중월드: "multi_world_boss",
+  주보돌이: "multi_world_boss",
+  low_spec: "low_spec",
+  lowspec: "low_spec",
+  "low-spec": "low_spec",
+  "low spec": "low_spec",
+  저스펙: "low_spec",
+  메린이: "low_spec",
+  "저스펙·메린이": "low_spec",
+  "저스펙/메린이": "low_spec",
+  뉴비: "low_spec",
+  신규: "low_spec",
+  신규유저: "low_spec",
+  "신규 유저": "low_spec",
+  복귀: "low_spec",
+  복귀유저: "low_spec",
+  "복귀 유저": "low_spec",
+  초보: "low_spec",
+  beginner: "low_spec",
+  newbie: "low_spec",
+  mid_spec: "mid_spec",
+  midspec: "mid_spec",
+  "mid-spec": "mid_spec",
+  "mid spec": "mid_spec",
+  중스펙: "mid_spec",
+  중간스펙: "mid_spec",
+  "중간 스펙": "mid_spec",
+  중견: "mid_spec",
+  중간: "mid_spec",
+  mid: "mid_spec",
+  high_spec: "high_spec",
+  highspec: "high_spec",
+  "high-spec": "high_spec",
+  "high spec": "high_spec",
+  고스펙: "high_spec",
+  고스펙유저: "high_spec",
+  "고스펙 유저": "high_spec",
+  엔드스펙: "high_spec",
+  엔드: "high_spec",
+  엔드게임: "high_spec",
+  상위스펙: "high_spec",
+  선발대: "high_spec",
+  초고스펙: "high_spec",
+  endgame: "high_spec",
+  high: "high_spec",
+  cosmetic: "cosmetic",
+  코디: "cosmetic",
+  코디유저: "cosmetic",
+  "코디 유저": "cosmetic",
+  치장: "cosmetic",
+  치장유저: "cosmetic",
+  "치장 유저": "cosmetic",
+  룩덕: "cosmetic",
+  패션: "cosmetic",
+  외형: "cosmetic",
+  fashion: "cosmetic",
+  job_specific: "job_specific",
+  jobspecific: "job_specific",
+  "job-specific": "job_specific",
+  "job specific": "job_specific",
+  직업: "job_specific",
+  직업별: "job_specific",
+  특정직업: "job_specific",
+  "특정 직업": "job_specific",
+  직업군: "job_specific",
+  job: "job_specific",
+};
+
+function resolvePersonaGroupAlias(raw: unknown): PersonaGroup | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  const compact = lower.replace(/[\s_-]+/g, "");
+  return (
+    PERSONA_GROUP_ALIASES[trimmed] ??
+    PERSONA_GROUP_ALIASES[lower] ??
+    PERSONA_GROUP_ALIASES[compact] ??
+    null
+  );
+}
 
 const VALID_DIFF_SEVERITIES = new Set(["critical", "major", "minor"]);
 
@@ -503,10 +611,19 @@ function preNormalizeRawPatch(raw: unknown, notes: string[]): unknown {
         item.persona_impacts = item.persona_impacts.map((pi) => {
           if (!pi || typeof pi !== "object" || Array.isArray(pi)) return pi;
           const nextPi = { ...(pi as Record<string, unknown>) };
-          if (
-            typeof nextPi.group !== "string" ||
-            !VALID_PERSONA_GROUPS.has(nextPi.group)
-          ) {
+          const rawGroup = nextPi.group;
+          const resolvedGroup = resolvePersonaGroupAlias(rawGroup);
+          if (resolvedGroup) {
+            if (resolvedGroup !== rawGroup) {
+              notes.push(
+                `[페르소나 그룹 별칭 정규화] ${itemId}: ${JSON.stringify(rawGroup)} → ${resolvedGroup}`,
+              );
+            }
+            nextPi.group = resolvedGroup;
+          } else {
+            notes.push(
+              `[페르소나 그룹 폴백] ${itemId}: 알 수 없는 그룹(${JSON.stringify(rawGroup)}) → all`,
+            );
             nextPi.group = "all";
             delete nextPi.job;
           }
@@ -743,11 +860,52 @@ export function validateAndNormalizePatch(raw: unknown): ValidationResult {
       notes.push(`[카테고리 동기화] ${uniqueId}: cosmetic_meta 존재 → cosmetic 추가`);
     }
 
+    const normalizedCategories = normalizeCategories(syncedCategories);
+    let syncedPersonaImpacts: PersonaImpact[] = [...item.persona_impacts];
+    const isCosmeticItem =
+      normalizedCategories.includes("cosmetic") || Boolean(item.cosmetic_meta);
+    if (
+      isCosmeticItem &&
+      !syncedPersonaImpacts.some((pi) => pi.group === "cosmetic")
+    ) {
+      const isAllOnly =
+        syncedPersonaImpacts.length > 0 &&
+        syncedPersonaImpacts.every((pi) => pi.group === "all");
+      if (isAllOnly) {
+        const firstAll = syncedPersonaImpacts[0];
+        syncedPersonaImpacts = [
+          {
+            group: "cosmetic",
+            impact: firstAll.impact,
+            reason:
+              firstAll.reason.trim() || "코디·치장 요소가 포함된 업데이트",
+          },
+        ];
+        notes.push(
+          `[페르소나 동기화] ${uniqueId}: cosmetic 항목의 all 단독 태그를 cosmetic으로 보정`,
+        );
+      } else {
+        const fallbackImpact = syncedPersonaImpacts[0]?.impact ?? "neutral";
+        syncedPersonaImpacts = [
+          ...syncedPersonaImpacts,
+          {
+            group: "cosmetic",
+            impact: fallbackImpact,
+            reason: "코디·치장 요소가 포함된 업데이트",
+          },
+        ];
+        notes.push(
+          `[페르소나 동기화] ${uniqueId}: cosmetic 항목 → cosmetic 페르소나 추가`,
+        );
+      }
+    }
+
     const next: PatchItem = {
       ...item,
       id: uniqueId,
       ...titleFields,
-      categories: normalizeCategories(syncedCategories),
+      categories: normalizedCategories,
+      persona_impacts: syncedPersonaImpacts,
       warnings: normalizeWarnings(item.warnings),
     };
     if (!titleFields.subtitle) {
