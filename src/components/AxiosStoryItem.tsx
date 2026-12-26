@@ -82,6 +82,14 @@ export const AxiosStoryItem = memo(function AxiosStoryItem({
         .join(" · ")
     : "";
 
+  // "Why it matters": show the profile-matched persona's reason first, else the
+  // highest-priority persona's reason. One line only — remaining reasons live in
+  // the detail modal.
+  const whyEntry =
+    orderedPersonas.find(({ matched }) => matched) ?? orderedPersonas[0] ?? null;
+  const whyReason = whyEntry?.impact.reason?.trim() || null;
+  const whyMatched = Boolean(whyEntry?.matched);
+
   if (isSlim) {
     return (
       <button
@@ -299,6 +307,15 @@ export const AxiosStoryItem = memo(function AxiosStoryItem({
               );
             })}
           </div>
+
+          {whyReason && (
+            <p
+              data-persona-matched={whyMatched ? "true" : undefined}
+              className="story-why"
+            >
+              {whyReason}
+            </p>
+          )}
 
           {warnings.length > 0 && (
             <div className="story-warn">

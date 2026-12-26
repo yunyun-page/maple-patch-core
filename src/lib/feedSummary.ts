@@ -30,6 +30,8 @@ export interface PatchFeedPersonaBadge {
   group: PersonaGroup;
   job?: string;
   impact: PersonaImpact["impact"];
+  /** Why this change matters for this persona — rendered as the card's one-line "Why it matters" text. */
+  reason?: string;
 }
 
 export interface PatchFeedBalanceBadge {
@@ -87,8 +89,9 @@ export function buildPatchDataUrl(
  * Project a full PatchSummary into the minimal PatchFeedSummary payload needed
  * to render the initial SSR HTML, overview card, category filters, and story
  * grid. Strips detail-only fields (full details beyond 2 preview lines,
- * balance verdicts/job/skill, BM item_name/auction_note, persona reasons,
- * cosmetic_meta, diff detail text, baseScore, and empty optional arrays).
+ * balance verdicts/job/skill, BM item_name/auction_note, cosmetic_meta,
+ * diff detail text, baseScore, and empty optional arrays). Persona reasons
+ * are kept (one is surfaced per card as "Why it matters").
  */
 export function projectPatchFeedSummary(patch: PatchSummary): PatchFeedSummary {
   const sortedItems = rankPatchItems(patch.items);
@@ -125,11 +128,19 @@ export function projectPatchFeedSummary(patch: PatchSummary): PatchFeedSummary {
     }
 
     if (item.persona_impacts.length > 0) {
-      projected.persona_impacts = item.persona_impacts.map((pi) =>
-        pi.job
-          ? { group: pi.group, job: pi.job, impact: pi.impact }
-          : { group: pi.group, impact: pi.impact },
-      );
+      projected.persona_impacts = item.persona_impacts.map((pi) => ({
+        group: pi.group,
+        impact: pi.impact,
+        ...(pi.job ? { job: pi.job } : {}),
+        ...(pi.reason
+          ? {
+              reason:
+                pi.reason.length > 120
+                  ? `${pi.reason.slice(0, 120)}…`
+                  : pi.reason,
+            }
+          : {}),
+      }));
     }
 
     if (item.warnings.length > 0) {

@@ -154,10 +154,17 @@ describe("projectPatchFeedSummary", () => {
     expect("item_name" in (first.bm_cost_breakdown ?? {})).toBe(false);
     expect("auction_note" in (first.bm_cost_breakdown ?? {})).toBe(false);
 
+    // Persona reasons are now kept (clamped to one line) for the card's
+    // "Why it matters" text; full-length reasons live in the detail view.
     expect(first.persona_impacts).toEqual([
-      { group: "job_specific", job: "보우마스터", impact: "buff" },
+      {
+        group: "job_specific",
+        job: "보우마스터",
+        impact: "buff",
+        reason: "총딜 8% 상승으로 최상위권 진입",
+      },
     ]);
-    expect("reason" in (first.persona_impacts?.[0] ?? {})).toBe(false);
+    expect("cosmetic_meta" in (second.persona_impacts?.[0] ?? {})).toBe(false);
 
     // Cosmetic meta, baseScore, empty warnings omitted
     expect("cosmetic_meta" in second).toBe(false);
@@ -175,7 +182,10 @@ describe("projectPatchFeedSummary", () => {
       const trimmed = projectPatchFeedSummary(full);
       const fullBytes = Buffer.byteLength(JSON.stringify(full), "utf-8");
       const trimmedBytes = Buffer.byteLength(JSON.stringify(trimmed), "utf-8");
-      expect(trimmedBytes).toBeLessThan(fullBytes * 0.78);
+      // Budget allows persona reasons (≤120 chars each) for the card
+      // "Why it matters" line; heavy fields (details>2, verdicts,
+      // cosmetic_meta, baseScore) are still stripped.
+      expect(trimmedBytes).toBeLessThan(fullBytes * 0.9);
     }
   });
 });

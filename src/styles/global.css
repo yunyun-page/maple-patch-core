@@ -690,6 +690,19 @@
 .story-warn {
   @apply flex items-start gap-1.5 rounded-md bg-[var(--bg-inset-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--tone-warning)];
 }
+/* "Why it matters" one-liner: quiet text block below the badge row.
+   Keeps the scan layer (badges) separate from the read layer (reason).
+   Profile-matched reasons are highlighted with the AA accent color. */
+.story-why {
+  @apply line-clamp-2 px-0.5 text-xs leading-[1.55] font-medium;
+  color: var(--ink-muted);
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
+}
+.story-why[data-persona-matched="true"] {
+  color: var(--accent);
+}
 
 /* Stretched full-card button overlay for semantic <article> cards:
    keeps nested interactive controls independent instead of nesting roles. */
