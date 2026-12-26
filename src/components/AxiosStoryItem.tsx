@@ -3,20 +3,24 @@ import {
   CATEGORY_LABEL,
   IMPACT_LABEL,
   formatKrw,
+  formatPersonaBadgeText,
   formatStructuralTag,
   personaWhoLabel,
   revisionKindLabel,
   revisionToneClass,
   selectSlimPersonaBadge,
 } from "@/lib/labels";
+import { orderPersonaImpactsForProfile } from "@/algorithms/ranking";
 import type {
   PatchFeedItem,
   PatchFeedRevisionBadge,
 } from "@/lib/feedSummary";
+import type { PlayerProfile } from "@/lib/playerProfile";
 
 interface AxiosStoryItemProps {
   item: PatchFeedItem;
   revision?: PatchFeedRevisionBadge | null;
+  activeProfile?: PlayerProfile | null;
   isFocused: boolean;
   onOpenDetail: (id: string) => void;
   onRegisterElement?: (id: string, el: HTMLElement | null) => void;
@@ -27,6 +31,7 @@ interface AxiosStoryItemProps {
 export const AxiosStoryItem = memo(function AxiosStoryItem({
   item,
   revision,
+  activeProfile = null,
   isFocused,
   onOpenDetail,
   onRegisterElement,
@@ -45,11 +50,37 @@ export const AxiosStoryItem = memo(function AxiosStoryItem({
     warnings.length > 0;
 
   const damagePct = item.balance_analysis?.theoretical_damage_delta_pct ?? null;
+  const orderedPersonas = orderPersonaImpactsForProfile(
+    personaImpacts,
+    activeProfile,
+  );
   const slimPersona = selectSlimPersonaBadge(personaImpacts);
-  const primaryPersona = slimPersona.primary;
+  const matchedPrimaryEntry = orderedPersonas[0]?.matched
+    ? orderedPersonas[0]
+    : null;
+  const primaryPersona = matchedPrimaryEntry?.impact ?? slimPersona.primary;
+  const primaryPersonaMatched = Boolean(matchedPrimaryEntry);
   const primaryPersonaImp = primaryPersona
     ? IMPACT_LABEL[primaryPersona.impact]
     : null;
+  const slimHiddenImpacts = matchedPrimaryEntry
+    ? selectSlimPersonaBadge(
+        orderedPersonas.slice(1).map((entry) => entry.impact),
+      ).orderedImpacts
+    : slimPersona.orderedImpacts.slice(1);
+  const slimExtraCount = slimHiddenImpacts.length;
+  const slimOverflowToneClass = matchedPrimaryEntry
+    ? slimHiddenImpacts.some((pi) => pi.impact === "nerf")
+      ? IMPACT_LABEL.nerf.toneClass
+      : slimHiddenImpacts.some((pi) => pi.impact === "mixed")
+        ? IMPACT_LABEL.mixed.toneClass
+        : IMPACT_LABEL.neutral.toneClass
+    : slimPersona.overflowToneClass;
+  const slimSummaryText = primaryPersona
+    ? [primaryPersona, ...slimHiddenImpacts]
+        .map(formatPersonaBadgeText)
+        .join(" · ")
+    : "";
 
   if (isSlim) {
     return (
@@ -100,21 +131,24 @@ export const AxiosStoryItem = memo(function AxiosStoryItem({
             ) : primaryPersona && primaryPersonaImp ? (
               <span
                 className="flex min-w-0 max-w-full items-center justify-end gap-1"
-                title={slimPersona.summaryText}
-                aria-label={slimPersona.summaryText}
+                title={slimSummaryText}
+                aria-label={slimSummaryText}
               >
                 <span
-                  className={`inline-flex min-w-0 items-center rounded bg-[var(--pill-bg)] px-1.5 py-0.5 text-[11px] font-semibold ${primaryPersonaImp.toneClass}`}
+                  data-persona-matched={primaryPersonaMatched ? "true" : undefined}
+                  className={`inline-flex min-w-0 items-center rounded bg-[var(--pill-bg)] px-1.5 py-0.5 text-[11px] font-semibold ${primaryPersonaImp.toneClass} ${
+                    primaryPersonaMatched ? "ring-1 ring-[var(--accent)]/45" : ""
+                  }`}
                 >
                   <span className="truncate">
                     [{primaryPersonaImp.label}] {personaWhoLabel(primaryPersona)}
                   </span>
                 </span>
-                {slimPersona.extraCount > 0 && (
+                {slimExtraCount > 0 && (
                   <span
-                    className={`inline-flex shrink-0 whitespace-nowrap items-center rounded bg-[var(--pill-bg)] px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ${slimPersona.overflowToneClass}`}
+                    className={`inline-flex shrink-0 whitespace-nowrap items-center rounded bg-[var(--pill-bg)] px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ${slimOverflowToneClass}`}
                   >
-                    +{slimPersona.extraCount}
+                    +{slimExtraCount}
                   </span>
                 )}
               </span>
@@ -247,13 +281,16 @@ export const AxiosStoryItem = memo(function AxiosStoryItem({
               )
             )}
 
-            {personaImpacts.slice(0, 2).map((pi, idx) => {
+            {orderedPersonas.slice(0, 2).map(({ impact: pi, matched }, idx) => {
               const imp = IMPACT_LABEL[pi.impact];
               const who = personaWhoLabel(pi);
               return (
                 <span
                   key={idx}
-                  className={`story-badge-persona ${imp.toneClass}`}
+                  data-persona-matched={matched ? "true" : undefined}
+                  className={`story-badge-persona ${imp.toneClass}${
+                    matched ? " ring-1 ring-[var(--accent)]/45" : ""
+                  }`}
                 >
                   <span className="min-w-0 truncate">
                     [{imp.label}] <span className="ui-ink font-semibold">{who}</span>

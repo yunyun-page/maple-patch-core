@@ -48,6 +48,16 @@ import {
   syncFeedUrl,
 } from "@/lib/feedViewSync";
 import {
+  DEFAULT_PLAYER_PROFILE_STATE,
+  EMPTY_PLAYER_PROFILE,
+  clearPlayerProfileState,
+  hasActiveProfile,
+  loadPlayerProfileState,
+  savePlayerProfileState,
+  type PlayerProfile,
+  type StoredPlayerProfileState,
+} from "@/lib/playerProfile";
+import {
   BEFORE_UPDATE_RELOAD_EVENT,
   consumeFeedViewState,
   saveFeedViewState,
@@ -68,6 +78,7 @@ import {
 import { PatchOverviewCard } from "./PatchOverviewCard";
 import { PatchSearchInput } from "./PatchSearchInput";
 import { PersonaImpactFilterStrip } from "./PersonaImpactFilterStrip";
+import { PlayerProfileBar } from "./PlayerProfileBar";
 import type { ModalSlideData } from "./ModalDialogShell";
 import { RailScrollSlider } from "./RailScrollSlider";
 
@@ -183,6 +194,9 @@ export function AxiosPatchFeed({
   const hasSecondaryFilter = hasPersonaOrImpactFilter(personaImpactFilter);
   const [expandedItemId, setExpandedItemId] = useState<string | null>(null);
   const [overviewOpen, setOverviewOpen] = useState(false);
+  const [profileState, setProfileState] = useState<StoredPlayerProfileState>(
+    DEFAULT_PLAYER_PROFILE_STATE,
+  );
   const [hasOpenedMobileModal, setHasOpenedMobileModal] = useState(false);
   const [fullPatch, setFullPatch] = useState<PatchSummary | null>(() =>
     getCachedFullPatch(detailDataUrl),
@@ -307,12 +321,82 @@ export function AxiosPatchFeed({
   const activeItemId =
     expandedItemId ?? (overviewOpen ? "__overview__" : null);
 
+  // SSR-safe hydration of saved localStorage player profile.
+  useEffect(() => {
+    const loaded = loadPlayerProfileState();
+    if (hasActiveProfile(loaded.profile)) {
+      setProfileState(loaded);
+    }
+  }, []);
+
+  const handleProfileChange = useCallback((nextProfile: PlayerProfile) => {
+    const nextState: StoredPlayerProfileState = {
+      profile: nextProfile,
+      enabled: true,
+    };
+    setProfileState(nextState);
+    savePlayerProfileState(nextState);
+  }, []);
+
+  const handleToggleProfileRanking = useCallback(() => {
+    setProfileState((prev) => {
+      const nextState: StoredPlayerProfileState = {
+        ...prev,
+        enabled: !prev.enabled,
+      };
+      savePlayerProfileState(nextState);
+      return nextState;
+    });
+  }, []);
+
+  const handleResetProfile = useCallback(() => {
+    setProfileState({
+      profile: { ...EMPTY_PLAYER_PROFILE, playStyles: [] },
+      enabled: true,
+    });
+    clearPlayerProfileState();
+  }, []);
+
+  const activeProfile = useMemo(
+    () =>
+      profileState.enabled && hasActiveProfile(profileState.profile)
+        ? profileState.profile
+        : null,
+    [profileState],
+  );
+
+  // When a player profile is active, lazily fetch full patch data so additive
+  // persona ranking uses exact baseScore values.
+  useEffect(() => {
+    if (activeProfile && !fullPatch) {
+      void ensureFullPatch();
+    }
+  }, [activeProfile, fullPatch, ensureFullPatch]);
+
+  const fullBaseScoreMap = useMemo(() => {
+    if (!fullPatch) return null;
+    return new Map(fullPatch.items.map((item) => [item.id, item.baseScore]));
+  }, [fullPatch]);
+
   // Items arrive pre-sorted by baseScore from projectPatchFeedSummary.
-  const sortedAll = patch.items;
+  // When a profile is active, apply bounded additive persona ranking using
+  // exact baseScore values once fullPatch loads (or monotonic fallback order).
+  const sortedAll = useMemo(() => {
+    if (!activeProfile) return patch.items;
+    return rankPatchItems(
+      patch.items.map((item, idx) => ({
+        item,
+        baseScore:
+          fullBaseScoreMap?.get(item.id) ?? Math.max(30, 95 - idx * 3),
+        persona_impacts: item.persona_impacts,
+      })),
+      activeProfile,
+    ).map((entry) => entry.item);
+  }, [patch.items, activeProfile, fullBaseScoreMap]);
 
   const itemMap = useMemo(
-    () => new Map(sortedAll.map((item) => [item.id, item])),
-    [sortedAll],
+    () => new Map(patch.items.map((item) => [item.id, item])),
+    [patch.items],
   );
 
   const displayUpdatedAt = patch.updatedAt;
@@ -340,7 +424,7 @@ export function AxiosPatchFeed({
   const categoryCounts = useMemo<Record<CategoryFilter, number>>(() => {
     let revised = 0;
     const counts = {
-      all: sortedAll.length,
+      all: patch.items.length,
       revised: 0,
       economy: 0,
       meso: 0,
@@ -355,7 +439,7 @@ export function AxiosPatchFeed({
       pcbang: 0,
       archive: 0,
     } satisfies Record<CategoryFilter, number>;
-    for (const item of sortedAll) {
+    for (const item of patch.items) {
       if (item.revision) revised += 1;
       for (const cat of item.categories) {
         counts[cat] += 1;
@@ -363,11 +447,11 @@ export function AxiosPatchFeed({
     }
     counts.revised = revised;
     return counts;
-  }, [sortedAll]);
+  }, [patch.items]);
 
   const fullSortedAll = useMemo(
-    () => (fullPatch ? rankPatchItems(fullPatch.items) : null),
-    [fullPatch],
+    () => (fullPatch ? rankPatchItems(fullPatch.items, activeProfile) : null),
+    [fullPatch, activeProfile],
   );
 
   const fullItemMap = useMemo(
@@ -871,6 +955,7 @@ export function AxiosPatchFeed({
           return detailSlideBuilder(
             fullItem,
             fullRevisionMap?.get(fullItem.id) ?? null,
+            activeProfile,
           );
         }
       }
@@ -887,6 +972,7 @@ export function AxiosPatchFeed({
       fullItemMap,
       detailSlideBuilder,
       buildPlaceholderSlide,
+      activeProfile,
     ],
   );
 
@@ -964,7 +1050,7 @@ export function AxiosPatchFeed({
     const patchGroups = new Set<PersonaGroup>();
     const patchImpacts = new Set<ImpactPolarity>();
     const patchJobs = new Set<string>();
-    for (const item of sortedAll) {
+    for (const item of patch.items) {
       for (const pi of item.persona_impacts ?? []) {
         patchGroups.add(pi.group);
         patchImpacts.add(pi.impact);
@@ -1005,7 +1091,7 @@ export function AxiosPatchFeed({
       categoryCounts,
       hasItem: (itemId) => itemMap.has(itemId),
       itemSurvivesFilter: (itemId, cat, q) => {
-        const byCat = filterByCategory(cat, sortedAll);
+        const byCat = filterByCategory(cat, patch.items);
         const byPersona = filterByPersonaImpact(byCat, restoredFilter);
         if (tokenizeSearchQuery(q).length === 0) {
           return byPersona.some((item) => item.id === itemId);
@@ -1043,7 +1129,6 @@ export function AxiosPatchFeed({
     patch,
     itemMap,
     filterByCategory,
-    sortedAll,
     searchIndex,
     categoryCounts,
     activateSearch,
@@ -1348,6 +1433,15 @@ export function AxiosPatchFeed({
             onResetFilters={handleResetSecondaryFilters}
           />
         </div>
+
+        <PlayerProfileBar
+          profile={profileState.profile}
+          enabled={profileState.enabled}
+          compact={showSplitPane}
+          onChangeProfile={handleProfileChange}
+          onToggleEnabled={handleToggleProfileRanking}
+          onReset={handleResetProfile}
+        />
       </section>
 
       {/* Desktop (lg+) selected: Master-Detail split pane.
@@ -1453,6 +1547,7 @@ export function AxiosPatchFeed({
                           variant="slim"
                           item={slimItem}
                           revision={slimItem.revision ?? null}
+                          activeProfile={activeProfile}
                           isFocused={expandedItemId === slimItem.id}
                           onOpenDetail={handleOpenItem}
                           onRegisterElement={registerSlimElement}
@@ -1560,6 +1655,7 @@ export function AxiosPatchFeed({
                   key={item.id}
                   item={item}
                   revision={item.revision ?? null}
+                  activeProfile={activeProfile}
                   isFocused={activeItemId === item.id}
                   onOpenDetail={handleOpenItem}
                 />
