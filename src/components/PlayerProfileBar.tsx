@@ -105,7 +105,7 @@ export function PlayerProfileBar({
           className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 font-semibold transition-colors ${
             active && enabled
               ? "border-[var(--accent)] bg-[var(--pill-active-bg)] text-[var(--pill-active-ink)]"
-              : "border-[var(--line)] bg-[var(--bg-inset)] text-[var(--ink-primary)] hover:bg-[var(--pill-hover)]"
+              : "border-[var(--border-control)] bg-[var(--bg-inset)] text-[var(--ink-primary)] hover:bg-[var(--pill-hover)]"
           }`}
         >
           <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -125,7 +125,7 @@ export function PlayerProfileBar({
             <div
               role="group"
               aria-label="정렬 기준 전환"
-              className="inline-flex h-8 items-center rounded-lg border border-[var(--line)] bg-[var(--bg-inset)] p-0.5"
+              className="inline-flex h-8 items-center rounded-lg border border-[var(--border-control)] bg-[var(--bg-inset)] p-0.5"
             >
               <button
                 type="button"
@@ -257,7 +257,7 @@ export function PlayerProfileBar({
                   onKeyDown={handleJobKeyDown}
                   placeholder="예: 보마, 메카닉, 윈브"
                   maxLength={60}
-                  className="h-8 w-full rounded-lg border border-[var(--line)] bg-[var(--bg-inset)] pl-2.5 pr-7 text-xs ui-ink outline-none placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:shadow-[0_0_0_2px_var(--accent-glow)]"
+                  className="h-8 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-inset)] pl-2.5 pr-7 text-xs ui-ink outline-none placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:shadow-[0_0_0_2px_var(--accent-glow)]"
                 />
                 {profile.mainJob && (
                   <button
